@@ -19,7 +19,7 @@ import {
   CUSTOM_QUOTE_EXISTING_PROPERTY_MESSAGE,
   LAUNDRY_LOADS_INCOMPLETE_MESSAGE,
 } from "@/lib/pricing/custom-quote-message";
-import { getStartOfTodayEastern } from "@/lib/time/eastern";
+import { getStartOfEasternDay } from "@/lib/time/eastern";
 import {
   getArrivalInstant,
   getDeadlineInstant,
@@ -31,7 +31,6 @@ import {
   resolvePromoCodeForAmount,
 } from "@/lib/services/promo-code.service";
 import { fromZonedTime } from "date-fns-tz";
-import { addDays } from "date-fns";
 import { and, eq, ne } from "drizzle-orm";
 import { issuePropertyChecklist } from "@/lib/services/property-checklists";
 import {
@@ -352,7 +351,7 @@ export async function bookOneOffClean(
       };
     }
 
-    const earliest = addDays(getStartOfTodayEastern(), ONE_OFF_BUFFER_DAYS);
+    const earliest = getStartOfEasternDay(ONE_OFF_BUFFER_DAYS);
     if (arrival < earliest) {
       return {
         success: false,
