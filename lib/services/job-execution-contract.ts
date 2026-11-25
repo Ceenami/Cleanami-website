@@ -36,6 +36,14 @@ export async function getExecutionContract(jobId: string, database: Database | T
 }
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 /** Only rows returned by INSERT DO NOTHING can be enrolled. Contracts and jobs commit together. */
+/** The property's schedule inputs moved under a sync; the whole sync must be retried. */
+export class PropertyChangedDuringSyncError extends Error {
+  constructor() {
+    super("Property times changed during calendar sync; retry the sync");
+    this.name = "PropertyChangedDuringSyncError";
+  }
+}
+
 export async function insertIssuedJobs(
   database: Database | Transaction,
   values: (typeof jobs.$inferInsert)[],
@@ -48,7 +56,7 @@ export async function insertIssuedJobs(
     if (expectedProperty) {
       const [fresh] = await tx.select().from(properties).where(eq(properties.id, expectedProperty.id)).for("share");
       if (!fresh || fresh.defaultCheckOutTime !== expectedProperty.defaultCheckOutTime || fresh.defaultCheckInTime !== expectedProperty.defaultCheckInTime || fresh.iCalUrl !== expectedProperty.iCalUrl)
-        throw Error("Property times changed during calendar sync; retry the sync");
+        throw new PropertyChangedDuringSyncError();
     }
     const inserted = await tx
       .insert(jobs)

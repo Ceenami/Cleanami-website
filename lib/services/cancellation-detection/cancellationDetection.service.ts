@@ -5,9 +5,9 @@ import { schema } from "@/db";
 import { jobs, cancelledJobs, jobsToCleaners } from "@/db/schemas";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { NodePgDatabase } from "drizzle-orm/node-postgres";
-import * as webcal from "node-ical";
 import { VEvent } from "node-ical";
 import { getEventCompositeUid } from "@/lib/services/iCal/ical.service";
+import { fetchCalendarEvents } from "@/lib/services/iCal/fetch-calendar";
 
 type DrizzleDb = NodePgDatabase<typeof schema>;
 
@@ -82,17 +82,21 @@ export class CancellationDetectionService {
 
     const { subscriptionId, iCalUrl } = contextResult.data;
 
-    const events = await this._fetchAndParseCalendar(iCalUrl);
-    if (!events) {
-      return { 
-        success: false, 
-        message: "Failed to fetch or parse calendar.",
+    // A failed, timed-out or non-calendar response must never be read as
+    // "every booking was removed"; stop before comparing anything.
+    const fetched = await fetchCalendarEvents(iCalUrl);
+    if (!fetched.ok) {
+      console.error(`Calendar fetch failed for subscription ${subscriptionId}: ${fetched.error}`);
+      return {
+        success: false,
+        message: `Failed to fetch or parse calendar: ${fetched.error}`,
         totalProcessed: 0,
         totalCancelled: 0,
         cancelledJobIds: []
       };
     }
 
+    const events = fetched.events;
     console.log(`Found ${events.length} events in current calendar.`);
 
     const existingJobs = await this._getExistingJobs(subscriptionId);
@@ -218,19 +222,6 @@ export class CancellationDetectionService {
       success: false,
       message: "Either subscriptionId or propertyId must be provided.",
     };
-  }
-
-  private async _fetchAndParseCalendar(url: string): Promise<VEvent[] | null> {
-    try {
-      const icsData = await fetch(url).then((res) => res.text());
-      const calendarData = await webcal.async.parseICS(icsData);
-      return Object.values(calendarData).filter(
-        (e) => e.type === "VEVENT"
-      ) as VEvent[];
-    } catch (error) {
-      console.error("Error fetching or parsing calendar:", error);
-      return null;
-    }
   }
 
   private async _getExistingJobs(subscriptionId: string): Promise<ExistingJob[]> {

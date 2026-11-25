@@ -1,5 +1,6 @@
 import "server-only";
-import { insertIssuedJobs } from "@/lib/services/job-execution-contract";
+import { insertIssuedJobs, PropertyChangedDuringSyncError } from "@/lib/services/job-execution-contract";
+import { fetchCalendarEvents } from "@/lib/services/iCal/fetch-calendar";
 import { readServiceNotBefore, readSubscriptionTerm, withinRecordedTerm } from "@/lib/services/subscription-term.service";
 import { calendarDay, rentalSchedule } from "@/lib/jobs/execution-policy";
 import { firstCleanFloor, gateEventsByCleanDay } from "@/lib/jobs/first-clean-gate";
@@ -8,8 +9,7 @@ import type { Database } from "@/db";
 import { schema } from "@/db";
 import { jobs } from "@/db/schemas";
 import { and, eq } from "drizzle-orm";
-import * as webcal from "node-ical";
-import { VEvent } from "node-ical";
+import type { VEvent } from "node-ical";
 import { fromZonedTime } from "date-fns-tz";
 import { differenceInDays, startOfDay } from "date-fns";
 import {
@@ -112,6 +112,12 @@ type PropertyDetails = {
 
 type CalculatedJobDetails = ReturnType<typeof calculateJobStaffing>;
 
+/** A booking that could not become a job this run. The rest of the feed still syncs. */
+export type CalendarSyncIssue = { event: string; error: string };
+
+const errorText = (error: unknown) =>
+  error instanceof Error ? error.message : "Unknown error";
+
 export class ICalService {
   private db: DrizzleDb;
 
@@ -130,10 +136,12 @@ export class ICalService {
     const { subscriptionId, propertyId, iCalUrl, subscriptionStartDate, subscriptionStartDay } =
       contextResult.data;
 
-    const events = await this._fetchAndParseCalendar(iCalUrl);
-    if (!events) {
-      return { success: false, message: "Failed to fetch or parse calendar." };
+    const fetched = await fetchCalendarEvents(iCalUrl);
+    if (!fetched.ok) {
+      console.error(`Calendar fetch failed for property ${propertyId}: ${fetched.error}`);
+      return { success: false, message: `Failed to fetch or parse calendar: ${fetched.error}` };
     }
+    const events = fetched.events;
 
     console.log(`Found ${events.length} events in the calendar.`);
     if (events.length === 0) {
@@ -166,6 +174,9 @@ export class ICalService {
     );
 
     console.log(`Sync complete. Total jobs synced: ${result.totalSynced}`);
+    if (result.issues.length > 0) {
+      console.warn(`Calendar sync for property ${propertyId} left ${result.issues.length} booking(s) for review:`, result.issues);
+    }
     return { success: true, ...result };
   }
 
@@ -240,19 +251,6 @@ export class ICalService {
       success: false,
       message: "Either subscriptionId or propertyId must be provided.",
     };
-  }
-
-  private async _fetchAndParseCalendar(url: string): Promise<VEvent[] | null> {
-    try {
-      const icsData = await fetch(url).then((res) => res.text());
-      const calendarData = await webcal.async.parseICS(icsData);
-      return Object.values(calendarData).filter(
-        (e) => e.type === "VEVENT",
-      ) as VEvent[];
-    } catch (error) {
-      console.error("Error fetching or parsing calendar:", error);
-      return null;
-    }
   }
 
   private _isHotTubDeepCleanDue(
@@ -359,62 +357,18 @@ export class ICalService {
 
     const existingRows = await this.db.select({ uid: jobs.calendarEventUid }).from(jobs).where(eq(jobs.propertyId, context.propertyId));
     const existingKeys = new Set(existingRows.map(j => j.uid));
+    const issues: CalendarSyncIssue[] = [];
     const allJobsToInsert: NewJob[] = filteredEvents.flatMap((event, index) => {
-      if (existingKeys.has(getEventCompositeUid(event))) return [];
-      const nextEvent = filteredEvents[index + 1];
-      const { start: jobStartTime, deadline: jobDeadline } = rentalSchedule(
-        event,
-        nextEvent,
-        property
-      );
-      if (recordedTerm && !withinRecordedTerm(recordedTerm, jobStartTime)) return [];
-
-      // Calculate details (hours, team size, deep clean status, expected loads)
-      const jobDetails = this._calculateJobDetails(
-        property,
-        jobStartTime,
-        context.subscriptionStartDate,
-        hotTubTimeAdditions,
-      );
-
-      // "Deduplicate jobs using (UID + end_date)"
-      const compositeUid = getEventCompositeUid(event);
-
-      return [{
-        subscriptionId: context.subscriptionId,
-        propertyId: context.propertyId,
-        checkInTime: jobStartTime,
-        checkOutTime: jobDeadline,
-        calendarEventUid: compositeUid,
-        status: "unassigned" as const,
-        // 0041 — both already default to exactly these values, so this changes
-        // no behaviour. Stated explicitly because the client's document
-        // asks every insert path to pass `job_source` rather than lean on
-        // the default: a default is a guess about the past, and a job's origin
-        // should not depend on which column someone remembered to set.
-        serviceType: "vacation_rental_subscription" as const,
-        jobSource: "ical" as const,
-        expectedHours: jobDetails.expectedHoursPerCleaner.toString(),
-        addonsSnapshot: {
-          laundryType: property.laundryType,
-          laundryLoads: jobDetails.expectedLaundryLoads,
-          hotTubServiceLevel: property.hotTubServiceLevel
-            ? jobDetails.isDeepClean
-              ? "deep_clean"
-              : "basic"
-            : "none",
-          hotTubDrainCadence: property.hotTubDrainCadence,
-          teamSize: jobDetails.teamSize,
-          propertySize: jobDetails.propertySize,
-          requiresManualStaffing: jobDetails.requiresManualStaffing,
-          bedroomBathroomTotal: jobDetails.bedroomBathroomTotal,
-          baseCleaningHours: jobDetails.baseCleaningHours,
-          inUnitLaundryHours: jobDetails.inUnitLaundryHours,
-          offSiteLaundryHours: jobDetails.offSiteLaundryHours,
-          hotTubHours: jobDetails.hotTubHours,
-        },
-        checklistSnapshot: issuedChecklist,
-      }];
+      try {
+        return this._buildJob(event, filteredEvents[index + 1], {
+          context, property, existingKeys, recordedTerm, hotTubTimeAdditions, issuedChecklist,
+        });
+      } catch (error) {
+        // One unschedulable booking (e.g. a same-day turnover that leaves no
+        // cleaning window) must not stop every other booking on this feed.
+        issues.push({ event: this._eventLabel(event), error: errorText(error) });
+        return [];
+      }
     });
 
     const existing = sortedEvents.filter(e => existingKeys.has(getEventCompositeUid(e))).length;
@@ -423,26 +377,130 @@ export class ICalService {
     for (let i = 0; i < allJobsToInsert.length; i += BATCH_SIZE) {
       const batch = allJobsToInsert.slice(i, i + BATCH_SIZE);
       console.log(`Processing batch ${Math.floor(i / BATCH_SIZE) + 1}...`);
-
-      try {
-        const result = await insertIssuedJobs(this.db, batch, {
-          id: property.id,
-          iCalUrl: property.iCalUrl,
-          defaultCheckInTime: property.defaultCheckInTime ?? null,
-          defaultCheckOutTime: property.defaultCheckOutTime ?? null,
-        });
-
-        totalCreated += result.length;
-      } catch (error) {
-        console.error(`Error processing batch starting at index ${i}:`, error);
-      }
+      totalCreated += await this._insertBatch(batch, property, issues);
     }
 
     return {
-      message: `Created ${totalCreated} jobs; retained ${existing} existing jobs unchanged.`,
+      message: issues.length
+        ? `Created ${totalCreated} jobs; retained ${existing} existing jobs unchanged; ${issues.length} booking(s) need review.`
+        : `Created ${totalCreated} jobs; retained ${existing} existing jobs unchanged.`,
       totalSynced: totalCreated + existing,
       totalCreated,
       totalExisting: existing,
+      totalFailed: issues.length,
+      issues,
     };
+  }
+
+  private _eventLabel(event: VEvent): string {
+    try {
+      return getEventCompositeUid(event);
+    } catch {
+      return String(event.uid ?? "unknown event");
+    }
+  }
+
+  /**
+   * Inserts one batch in a single transaction. If it fails, retries row by row
+   * so one bad row cannot silently drop the other 99; failures become issues.
+   * A concurrent property edit invalidates every row, so that aborts the sync.
+   */
+  private async _insertBatch(
+    batch: NewJob[],
+    property: PropertyDetails,
+    issues: CalendarSyncIssue[],
+  ): Promise<number> {
+    const expected = {
+      id: property.id,
+      iCalUrl: property.iCalUrl,
+      defaultCheckInTime: property.defaultCheckInTime ?? null,
+      defaultCheckOutTime: property.defaultCheckOutTime ?? null,
+    };
+    try {
+      return (await insertIssuedJobs(this.db, batch, expected)).length;
+    } catch (error) {
+      if (error instanceof PropertyChangedDuringSyncError) throw error;
+      console.error(`Batch insert failed (${batch.length} rows); retrying row by row:`, errorText(error));
+    }
+    let created = 0;
+    for (const row of batch) {
+      try {
+        created += (await insertIssuedJobs(this.db, [row], expected)).length;
+      } catch (error) {
+        if (error instanceof PropertyChangedDuringSyncError) throw error;
+        issues.push({ event: row.calendarEventUid ?? "unknown event", error: errorText(error) });
+      }
+    }
+    return created;
+  }
+
+  private _buildJob(
+    event: VEvent,
+    nextEvent: VEvent | undefined,
+    {
+      context, property, existingKeys, recordedTerm, hotTubTimeAdditions, issuedChecklist,
+    }: {
+      context: { subscriptionId: string; propertyId: string; subscriptionStartDate: Date };
+      property: PropertyDetails;
+      existingKeys: Set<string | null>;
+      recordedTerm: Awaited<ReturnType<typeof readSubscriptionTerm>>;
+      hotTubTimeAdditions: Awaited<ReturnType<typeof loadHotTubTimeAdditions>>;
+      issuedChecklist: Awaited<ReturnType<typeof issuePropertyChecklist>>;
+    },
+  ): NewJob[] {
+    if (existingKeys.has(getEventCompositeUid(event))) return [];
+    const { start: jobStartTime, deadline: jobDeadline } = rentalSchedule(
+      event,
+      nextEvent,
+      property
+    );
+    if (recordedTerm && !withinRecordedTerm(recordedTerm, jobStartTime)) return [];
+
+    // Calculate details (hours, team size, deep clean status, expected loads)
+    const jobDetails = this._calculateJobDetails(
+      property,
+      jobStartTime,
+      context.subscriptionStartDate,
+      hotTubTimeAdditions,
+    );
+
+    // "Deduplicate jobs using (UID + end_date)"
+    const compositeUid = getEventCompositeUid(event);
+
+    return [{
+      subscriptionId: context.subscriptionId,
+      propertyId: context.propertyId,
+      checkInTime: jobStartTime,
+      checkOutTime: jobDeadline,
+      calendarEventUid: compositeUid,
+      status: "unassigned" as const,
+      // 0041 — both already default to exactly these values, so this changes
+      // no behaviour. Stated explicitly because the client's document
+      // asks every insert path to pass `job_source` rather than lean on
+      // the default: a default is a guess about the past, and a job's origin
+      // should not depend on which column someone remembered to set.
+      serviceType: "vacation_rental_subscription" as const,
+      jobSource: "ical" as const,
+      expectedHours: jobDetails.expectedHoursPerCleaner.toString(),
+      addonsSnapshot: {
+        laundryType: property.laundryType,
+        laundryLoads: jobDetails.expectedLaundryLoads,
+        hotTubServiceLevel: property.hotTubServiceLevel
+          ? jobDetails.isDeepClean
+            ? "deep_clean"
+            : "basic"
+          : "none",
+        hotTubDrainCadence: property.hotTubDrainCadence,
+        teamSize: jobDetails.teamSize,
+        propertySize: jobDetails.propertySize,
+        requiresManualStaffing: jobDetails.requiresManualStaffing,
+        bedroomBathroomTotal: jobDetails.bedroomBathroomTotal,
+        baseCleaningHours: jobDetails.baseCleaningHours,
+        inUnitLaundryHours: jobDetails.inUnitLaundryHours,
+        offSiteLaundryHours: jobDetails.offSiteLaundryHours,
+        hotTubHours: jobDetails.hotTubHours,
+      },
+      checklistSnapshot: issuedChecklist,
+    }];
   }
 }

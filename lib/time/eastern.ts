@@ -1,20 +1,24 @@
+import { fromZonedTime } from "date-fns-tz";
+
 const EASTERN_TZ = "America/New_York";
 
-/** Start of the current calendar day in US Eastern (property / ops timezone). */
+/**
+ * Midnight at the start of the current calendar day in US Eastern (property /
+ * ops timezone), as a UTC instant: 04:00Z during EDT and 05:00Z during EST.
+ */
 export function getStartOfTodayEastern(reference = new Date()): Date {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: EASTERN_TZ,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(reference);
+  return getStartOfEasternDay(0, reference);
+}
 
-  const year = Number(parts.find((p) => p.type === "year")?.value);
-  const month = Number(parts.find((p) => p.type === "month")?.value);
-  const day = Number(parts.find((p) => p.type === "day")?.value);
-
-  // 05:00 UTC ≈ midnight ET (DST-safe enough for date-boundary checks).
-  return new Date(Date.UTC(year, month - 1, day, 5, 0, 0, 0));
+/**
+ * Midnight Eastern at the start of the calendar day `days` after today.
+ * Counts calendar days, not 24-hour blocks, so a DST change in between still
+ * lands on midnight (unlike `addDays(getStartOfTodayEastern(), days)`).
+ */
+export function getStartOfEasternDay(days: number, reference = new Date()): Date {
+  const [y, m, d] = toEasternDateString(reference).split("-").map(Number);
+  const target = new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+  return fromZonedTime(`${target}T00:00:00`, EASTERN_TZ);
 }
 
 /**

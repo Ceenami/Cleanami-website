@@ -75,10 +75,20 @@ export async function GET(request: Request) {
             `✓ Synced subscription ${subscription.id}: ${result.totalSynced} jobs`
           );
 
+          // Bookings that could not become jobs are skipped so the rest of the
+          // feed still syncs, but the subscription stays flagged for review.
+          const issues = "issues" in result ? result.issues ?? [] : [];
+          for (const issue of issues) {
+            results.errors.push({
+              subscriptionId: subscription.id,
+              error: `${issue.event}: ${issue.error}`,
+            });
+          }
+
           await db
             .update(subscriptions)
             .set({
-              iCalSyncFailed: false,
+              iCalSyncFailed: issues.length > 0,
               lastSyncAttempt: new Date(),
             })
             .where(eq(subscriptions.id, subscription.id));
