@@ -8,6 +8,7 @@ import { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { VEvent } from "node-ical";
 import { getEventCompositeUid } from "@/lib/services/iCal/ical.service";
 import { fetchCalendarEvents } from "@/lib/services/iCal/fetch-calendar";
+import { activeEvents } from "@/lib/services/iCal/event-status";
 
 type DrizzleDb = NodePgDatabase<typeof schema>;
 
@@ -96,8 +97,12 @@ export class CancellationDetectionService {
       };
     }
 
+    // A STATUS:CANCELLED event is treated as gone. The empty-feed guard below
+    // still counts raw events: a feed listing explicit cancellations is not a
+    // transient glitch, so those cancellations proceed.
     const events = fetched.events;
-    console.log(`Found ${events.length} events in current calendar.`);
+    const { active: activeCalendarEvents, cancelled } = activeEvents(events);
+    console.log(`Found ${events.length} events in current calendar (${cancelled} cancelled).`);
 
     const existingJobs = await this._getExistingJobs(subscriptionId);
     console.log(`Found ${existingJobs.length} existing jobs to check.`);
@@ -129,7 +134,7 @@ export class CancellationDetectionService {
       };
     }
 
-    const cancelledJobs = this._findCancelledJobs(existingJobs, events);
+    const cancelledJobs = this._findCancelledJobs(existingJobs, activeCalendarEvents);
     console.log(`Found ${cancelledJobs.length} cancelled jobs.`);
 
     if (cancelledJobs.length === 0) {

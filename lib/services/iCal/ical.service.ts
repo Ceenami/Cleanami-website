@@ -1,6 +1,7 @@
 import "server-only";
 import { insertIssuedJobs, PropertyChangedDuringSyncError } from "@/lib/services/job-execution-contract";
 import { fetchCalendarEvents } from "@/lib/services/iCal/fetch-calendar";
+import { activeEvents } from "@/lib/services/iCal/event-status";
 import { readServiceNotBefore, readSubscriptionTerm, withinRecordedTerm } from "@/lib/services/subscription-term.service";
 import { calendarDay, rentalSchedule } from "@/lib/jobs/execution-policy";
 import { firstCleanFloor, gateEventsByCleanDay } from "@/lib/jobs/first-clean-gate";
@@ -141,9 +142,11 @@ export class ICalService {
       console.error(`Calendar fetch failed for property ${propertyId}: ${fetched.error}`);
       return { success: false, message: `Failed to fetch or parse calendar: ${fetched.error}` };
     }
-    const events = fetched.events;
+    // Cancelled events neither become jobs nor shorten the previous clean's
+    // window (the next-arrival deadline).
+    const { active: events, cancelled } = activeEvents(fetched.events);
 
-    console.log(`Found ${events.length} events in the calendar.`);
+    console.log(`Found ${events.length} events in the calendar (${cancelled} cancelled, ignored).`);
     if (events.length === 0) {
       return {
         success: true,
