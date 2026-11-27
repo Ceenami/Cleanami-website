@@ -35,7 +35,21 @@ export function getTwilio(): TwilioClient | null {
  * from-number is not configured, or the recipient has no phone — matching the
  * app's graceful-degradation pattern for optional providers.
  */
-export type SmsOutcome = { status: "sent" | "skipped" | "failed" | "unknown"; reason?: string; providerMessageId?: string };
+export function smsRecipientBlock(to: string): { reason: string; error: string } | null {
+  const environment = process.env.SMS_ENVIRONMENT?.trim();
+  if (environment === "production") return null;
+  if (environment !== "test") {
+    return { reason: "environment_unset", error: "SMS_ENVIRONMENT is not set to production or test" };
+  }
+  const allowed = (process.env.SMS_TEST_RECIPIENTS ?? "").split(",").map(normalizeSmsPhone).filter(Boolean);
+  const recipient = normalizeSmsPhone(to);
+  if (!recipient || !allowed.includes(recipient)) {
+    return { reason: "test_recipient", error: "Recipient is not on the SMS test allowlist" };
+  }
+  return null;
+}
+
+export type SmsOutcome ={ status: "sent" | "skipped" | "failed" | "unknown"; reason?: string; providerMessageId?: string };
 
 export async function sendSmsOutcome(
   to: string | null | undefined,
@@ -66,6 +80,15 @@ export async function sendSmsOutcome(
       meta: logMeta,
     });
     return { status: "skipped", reason: !client ? "unconfigured" : !to ? "missing_phone" : "missing_sender" };
+  }
+
+  // Fail closed: a deployment must declare SMS_ENVIRONMENT. In "test", only
+  // allowlisted numbers can receive texts, so a test backend can never reach
+  // a real cleaner even if its data holds real, consented phone numbers.
+  const recipientBlock = smsRecipientBlock(to);
+  if (recipientBlock) {
+    await recordNotificationAttempt({ channel: "sms", status: "skipped", error: recipientBlock.error, meta: logMeta });
+    return { status: "skipped", reason: recipientBlock.reason };
   }
 
   try {
