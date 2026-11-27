@@ -65,7 +65,9 @@ async function footerLookup(channel: "cleaner" | "admin", phone: string): Promis
         limit 1`)
     : await db.execute(sql`select 1 from admin_sms_intents i
         where i.recipient = ${phone} and i.state = 'sent'
-          and i.created_at >= greatest(${monthStart}, coalesce((select max(greatest(p.last_start_at, p.opted_in_at)) from admin_sms_preferences p
+          -- Dispatch time, not created_at: an intent is created at its transaction's start,
+          -- which precedes the opted_in_at written earlier in that same transaction.
+          and coalesce(i.claimed_at, i.created_at) >= greatest(${monthStart}, coalesce((select max(greatest(p.last_start_at, p.opted_in_at)) from admin_sms_preferences p
             where p.recipient = ${phone}), '-infinity'::timestamptz))
         limit 1`);
   const rows = (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as unknown[];
