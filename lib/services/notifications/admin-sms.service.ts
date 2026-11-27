@@ -2,7 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { db } from "@/db";
 import { sql } from "drizzle-orm";
-import { getTwilio } from "@/lib/services/sms.service";
+import { getTwilio, optOutFooterDue, SMS_OPT_OUT_FOOTER } from "@/lib/services/sms.service";
 import { normalizeSmsPhone } from "@/lib/sms/consent";
 import { getAppBaseUrl } from "@/lib/app-url";
 import { ADMIN_SMS_LABELS, adminSmsDestination, type AdminSmsRequest, type AdminSmsCategory } from "@/lib/notifications/admin-sms";
@@ -73,11 +73,12 @@ export async function dispatchAdminSms(now = new Date()) {
       else if (!client) { state = "failed"; reason = "Twilio credentials unavailable; no request attempted"; }
       else {
         const destination = adminSmsDestination(intent.destination, intent.job_id);
+        const footer = await optOutFooterDue("admin", intent.recipient);
         // Fixed category + scoped link only. No arbitrary email subject/body,
         // property address, access code or private note enters this channel.
         const message = await providerDeadline(client.messages.create({ to: intent.recipient,
           ...(intent.sender_key.startsWith("service:") ? { messagingServiceSid: intent.sender_key.slice(8) } : { from: intent.sender_key.slice(5) }),
-          body: `CleanNami: ${ADMIN_SMS_LABELS[intent.category]}. ${getAppBaseUrl()}${destination}\nReply STOP to opt out or HELP for help.`,
+          body: `CleanNami: ${ADMIN_SMS_LABELS[intent.category]}. ${getAppBaseUrl()}${destination}${footer ? `\n${SMS_OPT_OUT_FOOTER}` : ""}`,
           ...(process.env.NOTIFICATION_WORKFLOWS_SCHEMA_READY === "true" && process.env.TWILIO_STATUS_WEBHOOK_URL ? { statusCallback: process.env.TWILIO_STATUS_WEBHOOK_URL } : {}),
         }));
         if (!/^(SM|MM)[0-9a-f]{32}$/i.test(message.sid ?? "")) throw Error("Provider acceptance could not be identified");

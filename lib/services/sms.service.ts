@@ -3,7 +3,7 @@ import "server-only";
 import twilio from "twilio";
 import { db } from "@/db";
 import { cleaners } from "@/db/schemas";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { normalizeSmsPhone } from "@/lib/sms/consent";
 import { getCleanerSmsConsentState } from "@/lib/services/cleaner-sms-consent";
 
@@ -35,6 +35,49 @@ export function getTwilio(): TwilioClient | null {
  * from-number is not configured, or the recipient has no phone — matching the
  * app's graceful-degradation pattern for optional providers.
  */
+export const SMS_OPT_OUT_FOOTER = "Reply STOP to opt out or HELP for help.";
+
+/**
+ * Opt-out instructions go on the first text a number receives in each
+ * calendar month (Eastern), and on the first text after that number last
+ * opted in (consent or carrier START). Derived from what was actually sent,
+ * so no separate flag can drift. Carrier STOP/HELP handling never depends on
+ * the footer being present.
+ */
+export async function optOutFooterDue(channel: "cleaner" | "admin", phone: string): Promise<boolean> {
+  try {
+    return await footerLookup(channel, phone);
+  } catch (error) {
+    // Never block a time-critical text on this lookup; include the footer instead.
+    console.error("[sms.service] opt-out footer lookup failed; including footer", error);
+    return true;
+  }
+}
+
+async function footerLookup(channel: "cleaner" | "admin", phone: string): Promise<boolean> {
+  const monthStart = sql`(date_trunc('month', now() at time zone 'America/New_York') at time zone 'America/New_York')`;
+  const result = channel === "cleaner"
+    ? await db.execute(sql`select 1 from notification_log n
+        where n.channel = 'sms' and n.status = 'sent'
+          and n.created_at >= greatest(${monthStart}, coalesce((select max(e.created_at) from cleaner_sms_consent_events e
+            where e.phone = ${phone} and e.event_type in ('consent_granted', 'consent_imported', 'carrier_start')), '-infinity'::timestamptz))
+          and regexp_replace(coalesce(n.recipient, ''), '[^0-9]', '', 'g') in (${phone.replace(/\D/g, "")}, ${localDigits(phone)})
+        limit 1`)
+    : await db.execute(sql`select 1 from admin_sms_intents i
+        where i.recipient = ${phone} and i.state = 'sent'
+          and i.created_at >= greatest(${monthStart}, coalesce((select max(greatest(p.last_start_at, p.opted_in_at)) from admin_sms_preferences p
+            where p.recipient = ${phone}), '-infinity'::timestamptz))
+        limit 1`);
+  const rows = (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as unknown[];
+  return rows.length === 0;
+}
+
+/** Stored cleaner phones may lack the +1 country code. */
+function localDigits(phone: string) {
+  const digits = phone.replace(/\D/g, "");
+  return digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+}
+
 export function smsRecipientBlock(to: string): { reason: string; error: string } | null {
   const environment = process.env.SMS_ENVIRONMENT?.trim();
   if (environment === "production") return null;
@@ -108,10 +151,11 @@ export async function sendSmsOutcome(
       });
       return { status: "skipped", reason: "consent" };
     }
+    const footer = await optOutFooterDue("cleaner", normalized);
     const sent = await client.messages.create({
       to: normalized,
       ...(messagingServiceSid ? { messagingServiceSid } : { from }),
-      body: `CleanNami: ${body}\nReply STOP to opt out or HELP for help.`,
+      body: `CleanNami: ${body}${footer ? `\n${SMS_OPT_OUT_FOOTER}` : ""}`,
       ...(process.env.NOTIFICATION_WORKFLOWS_SCHEMA_READY === "true" && process.env.TWILIO_STATUS_WEBHOOK_URL
         ? { statusCallback: process.env.TWILIO_STATUS_WEBHOOK_URL } : {}),
     });
