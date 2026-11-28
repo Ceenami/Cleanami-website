@@ -17,7 +17,7 @@ import { jobs } from "./jobs.schema";
 import type { ChecklistDraft } from "@/lib/checklists/rental-library";
 import type { IssuedChecklistItem } from "@/lib/cleaner/checklist-snapshot";
 
-export const propertyChecklistState = pgTable("phase2c_property_checklists", {
+export const propertyChecklistState = pgTable("property_checklists", {
   propertyId: uuid("property_id")
     .primaryKey()
     .references(() => properties.id, { onDelete: "cascade" }),
@@ -30,8 +30,8 @@ export const propertyChecklistState = pgTable("phase2c_property_checklists", {
     .notNull()
     .defaultNow(),
 });
-export const phase2cAudit = pgTable(
-  "phase2c_audit",
+export const auditEvents = pgTable(
+  "audit_events",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     subjectId: uuid("subject_id").notNull(),
@@ -42,10 +42,10 @@ export const phase2cAudit = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (t) => [index("phase2c_audit_subject_idx").on(t.subjectId, t.createdAt)],
+  (t) => [index("audit_events_subject_idx").on(t.subjectId, t.createdAt)],
 );
 export const availabilityDays = pgTable(
-  "phase2c_availability_days",
+  "cleaner_availability_days",
   {
     cleanerId: uuid("cleaner_id")
       .notNull()
@@ -64,11 +64,11 @@ export const availabilityDays = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.cleanerId, t.date] }),
-    index("phase2c_availability_date_idx").on(t.date),
+    index("cleaner_availability_days_date_idx").on(t.date),
   ],
 );
 export const propertyExclusions = pgTable(
-  "phase2c_property_exclusions",
+  "property_cleaner_exclusions",
   {
     propertyId: uuid("property_id")
       .notNull()
@@ -84,11 +84,11 @@ export const propertyExclusions = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.propertyId, t.cleanerId] }),
-    index("phase2c_exclusion_cleaner_idx").on(t.cleanerId),
+    index("property_cleaner_exclusions_cleaner_idx").on(t.cleanerId),
   ],
 );
 export const assignmentRuns = pgTable(
-  "phase2c_assignment_runs",
+  "assignment_runs",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     jobId: uuid("job_id")
@@ -114,9 +114,9 @@ export const assignmentRuns = pgTable(
     actorId: text("actor_id"),
     context: jsonb("context").$type<Record<string, unknown>>(),
   },
-  (t) => [index("phase2c_assignment_job_idx").on(t.jobId, t.createdAt)],
+  (t) => [index("assignment_runs_job_idx").on(t.jobId, t.createdAt)],
 );
-export const propertyAssignmentPolicy = pgTable("phase2c_property_policy", {
+export const propertyAssignmentPolicy = pgTable("property_assignment_policies", {
   propertyId: uuid("property_id")
     .primaryKey()
     .references(() => properties.id, { onDelete: "cascade" }),
@@ -132,7 +132,7 @@ export const propertyAssignmentPolicy = pgTable("phase2c_property_policy", {
     .defaultNow(),
 });
 export const publicJobNotes = pgTable(
-  "phase2c_public_job_notes",
+  "public_job_notes",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     jobId: uuid("job_id")
@@ -145,10 +145,10 @@ export const publicJobNotes = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (t) => [index("phase2c_public_notes_job_idx").on(t.jobId)],
+  (t) => [index("public_job_notes_job_idx").on(t.jobId)],
 );
 export const evidenceDrafts = pgTable(
-  "phase2c_evidence_drafts",
+  "cleaner_evidence_drafts",
   {
     jobId: uuid("job_id")
       .notNull()
@@ -177,11 +177,11 @@ export const evidenceDrafts = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.jobId, t.cleanerId] }),
-    index("phase2c_draft_cleaner_idx").on(t.cleanerId),
+    index("cleaner_evidence_drafts_cleaner_idx").on(t.cleanerId),
   ],
 );
 export const reminderDeliveries = pgTable(
-  "phase2c_reminder_deliveries",
+  "availability_reminder_deliveries",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     cleanerId: uuid("cleaner_id")
@@ -198,11 +198,11 @@ export const reminderDeliveries = pgTable(
       .defaultNow(),
   },
   (t) => [
-    uniqueIndex("phase2c_reminder_dedupe_idx").on(
+    uniqueIndex("availability_reminder_deliveries_dedupe_key").on(
       t.cleanerId,
       t.periodStart,
       t.stage,
     ),
-    index("phase2c_reminder_status_idx").on(t.status),
+    index("availability_reminder_deliveries_status_idx").on(t.status),
   ],
 );

@@ -5,7 +5,7 @@ import { cleaners } from "./cleaners.schema";
 import { swapRequests } from "./swapRequests.schema";
 
 // 0058 is the reviewed authority for checks, private grants and transition triggers.
-export const offerJobs = pgTable("phase3a_offer_jobs", {
+export const offerJobs = pgTable("assignment_offer_jobs", {
   jobId: uuid("job_id").primaryKey().references(() => jobs.id, { onDelete: "cascade" }),
   scheduleVersion: integer("schedule_version").notNull().default(1),
   changeVersion: integer("change_version").notNull().default(1),
@@ -14,7 +14,7 @@ export const offerJobs = pgTable("phase3a_offer_jobs", {
   automationPolicy: text("automation_policy"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
-export const assignmentOffers = pgTable("phase3a_assignment_offers", {
+export const assignmentOffers = pgTable("assignment_offers", {
   id: uuid("id").primaryKey().defaultRandom(),
   version: integer("version").generatedAlwaysAsIdentity().notNull().unique(),
   jobId: uuid("job_id").notNull().references(() => offerJobs.jobId, { onDelete: "cascade" }),
@@ -35,27 +35,27 @@ export const assignmentOffers = pgTable("phase3a_assignment_offers", {
   responseReminderAt: timestamp("response_reminder_at", { withTimezone: true }),
   deadlineGate: text("deadline_gate"),
 }, table => [
-  uniqueIndex("phase3a_offer_current_cleaner").on(table.jobId, table.cleanerId).where(sql`${table.state} in ('pending','accepted')`),
-  uniqueIndex("phase3a_offer_current_pair").on(table.jobId, table.pairedWorkerId).where(sql`${table.role}='backup' and ${table.state} in ('pending','accepted')`),
-  index("phase3a_offer_dispatch").on(table.offeredAt).where(sql`${table.state}='pending' and ${table.dispatchState}='pending'`),
-  index("phase3a_offer_job_history").on(table.jobId, table.version),
-  index("phase3a_offer_due").on(table.responseDueAt).where(sql`${table.state}='pending' and ${table.responseDueAt} is not null`),
+  uniqueIndex("assignment_offer_current_cleaner").on(table.jobId, table.cleanerId).where(sql`${table.state} in ('pending','accepted')`),
+  uniqueIndex("assignment_offer_current_pair").on(table.jobId, table.pairedWorkerId).where(sql`${table.role}='backup' and ${table.state} in ('pending','accepted')`),
+  index("assignment_offer_dispatch").on(table.offeredAt).where(sql`${table.state}='pending' and ${table.dispatchState}='pending'`),
+  index("assignment_offer_job_history").on(table.jobId, table.version),
+  index("assignment_offer_due").on(table.responseDueAt).where(sql`${table.state}='pending' and ${table.responseDueAt} is not null`),
 ]);
-export const offerEvents = pgTable("phase3a_offer_events", {
+export const offerEvents = pgTable("assignment_offer_events", {
   id: bigint("id", { mode: "number" }).generatedAlwaysAsIdentity().primaryKey(),
   offerId: uuid("offer_id").notNull().references(() => assignmentOffers.id, { onDelete: "cascade" }),
   kind: text("kind").notNull(), actorId: text("actor_id").notNull(),
   occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(), reason: text("reason"),
   assignmentTerms: jsonb("assignment_terms"),
-}, table => [index("phase3a_offer_event_history").on(table.offerId, table.id)]);
-export const coverageAlerts = pgTable("phase3a_coverage_alerts", {
+}, table => [index("assignment_offer_event_history").on(table.offerId, table.id)]);
+export const coverageAlerts = pgTable("assignment_coverage_alerts", {
   jobId: uuid("job_id").notNull().references(() => offerJobs.jobId, { onDelete: "cascade" }),
   identity: text("identity").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, table => [primaryKey({ columns: [table.jobId, table.identity] })]);
 
 // 0060 is the reviewed authority for priority identity/history and coordination guards.
-export const priorityPlans = pgTable("phase3a_priority_plans", {
+export const priorityPlans = pgTable("property_priority_plans", {
   id: uuid("id").primaryKey().defaultRandom(),
   targetJobId: uuid("target_job_id").notNull().references(() => offerJobs.jobId),
   donorJobId: uuid("donor_job_id").notNull().references(() => offerJobs.jobId),
@@ -67,13 +67,13 @@ export const priorityPlans = pgTable("phase3a_priority_plans", {
   state: text("state").notNull().default("pending"), reason: text("reason"), actorId: text("actor_id").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(), resolvedAt: timestamp("resolved_at", { withTimezone: true }),
 }, table => [
-  uniqueIndex("phase3a_priority_active_target").on(table.targetJobId).where(sql`${table.state}='pending'`),
-  uniqueIndex("phase3a_priority_active_donor").on(table.donorJobId).where(sql`${table.state}='pending'`),
-  uniqueIndex("phase3a_priority_active_cleaner").on(table.cleanerId).where(sql`${table.state}='pending'`),
-  index("phase3a_priority_target_history").on(table.targetJobId, table.createdAt),
-  index("phase3a_priority_donor_history").on(table.donorJobId, table.createdAt),
+  uniqueIndex("property_priority_active_target").on(table.targetJobId).where(sql`${table.state}='pending'`),
+  uniqueIndex("property_priority_active_donor").on(table.donorJobId).where(sql`${table.state}='pending'`),
+  uniqueIndex("property_priority_active_cleaner").on(table.cleanerId).where(sql`${table.state}='pending'`),
+  index("property_priority_target_history").on(table.targetJobId, table.createdAt),
+  index("property_priority_donor_history").on(table.donorJobId, table.createdAt),
 ]);
-export const priorityMoveApprovals = pgTable("phase3a_priority_move_approvals", {
+export const priorityMoveApprovals = pgTable("property_priority_move_approvals", {
   planId: uuid("plan_id").primaryKey().references(() => priorityPlans.id),
   cleanerId: uuid("cleaner_id").notNull().references(() => cleaners.id),
   targetScheduleVersion: integer("target_schedule_version").notNull(), details: jsonb("details").notNull(),
@@ -82,25 +82,25 @@ export const priorityMoveApprovals = pgTable("phase3a_priority_move_approvals", 
   reminderAt: timestamp("reminder_at", { withTimezone: true }).notNull(),
   state: text("state").notNull().default("pending"),
   respondedAt: timestamp("responded_at", { withTimezone: true }), reason: text("reason"),
-}, t => [index("phase3a_priority_approval_cleaner").on(t.cleanerId, t.offeredAt)]);
+}, t => [index("property_priority_approval_cleaner").on(t.cleanerId, t.offeredAt)]);
 
-export const priorityEvents = pgTable("phase3a_priority_events", {
+export const priorityEvents = pgTable("property_priority_events", {
   id: bigint("id", { mode: "number" }).generatedAlwaysAsIdentity().primaryKey(),
   planId: uuid("plan_id").notNull().references(() => priorityPlans.id), state: text("state").notNull(), reason: text("reason"),
   actorId: text("actor_id").notNull(), occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
-}, table => [index("phase3a_priority_event_history").on(table.planId, table.id)]);
-export const priorityNotices = pgTable("phase3a_priority_notices", {
+}, table => [index("property_priority_event_history").on(table.planId, table.id)]);
+export const priorityNotices = pgTable("property_priority_notices", {
   id: uuid("id").primaryKey().defaultRandom(), planId: uuid("plan_id").notNull().references(() => priorityPlans.id),
   state: text("state").notNull(), jobId: uuid("job_id").notNull().references(() => jobs.id), audience: text("audience").notNull(),
   cleanerId: uuid("cleaner_id").references(() => cleaners.id), dispatchState: text("dispatch_state").notNull().default("pending"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(), claimedAt: timestamp("claimed_at", { withTimezone: true }),
 }, table => [
-  uniqueIndex("phase3a_priority_notice_identity").on(table.planId, table.state, table.jobId, table.audience, sql`coalesce(${table.cleanerId},'00000000-0000-0000-0000-000000000000'::uuid)`),
-  index("phase3a_priority_notice_pending").on(table.createdAt, table.id).where(sql`${table.dispatchState}='pending'`),
-  index("phase3a_priority_notice_job").on(table.jobId).where(sql`${table.dispatchState} in ('claimed','failed')`),
+  uniqueIndex("property_priority_notice_identity").on(table.planId, table.state, table.jobId, table.audience, sql`coalesce(${table.cleanerId},'00000000-0000-0000-0000-000000000000'::uuid)`),
+  index("property_priority_notice_pending").on(table.createdAt, table.id).where(sql`${table.dispatchState}='pending'`),
+  index("property_priority_notice_job").on(table.jobId).where(sql`${table.dispatchState} in ('claimed','failed')`),
 ]);
 
-export const reconfirmations = pgTable("phase3a_reconfirmations", {
+export const reconfirmations = pgTable("assignment_reconfirmations", {
   id: uuid("id").primaryKey().defaultRandom(),
   offerId: uuid("offer_id").notNull().unique().references(() => assignmentOffers.id, { onDelete: "cascade" }),
   scheduleVersion: integer("schedule_version").notNull(),
@@ -111,9 +111,9 @@ export const reconfirmations = pgTable("phase3a_reconfirmations", {
   state: text("state").notNull().default("pending"),
   respondedAt: timestamp("responded_at", { withTimezone: true }),
   revokedAt: timestamp("revoked_at", { withTimezone: true }),
-}, table => [index("phase3a_reconfirmation_due").on(table.escalateAt).where(sql`${table.state}='pending'`)]);
+}, table => [index("assignment_reconfirmation_due").on(table.escalateAt).where(sql`${table.state}='pending'`)]);
 
-export const lifecycleActions = pgTable("phase3a_lifecycle_actions", {
+export const lifecycleActions = pgTable("assignment_lifecycle_actions", {
   id: uuid("id").primaryKey().defaultRandom(),
   offerId: uuid("offer_id").notNull().references(() => assignmentOffers.id, { onDelete: "cascade" }),
   reconfirmationId: uuid("reconfirmation_id").references(() => reconfirmations.id, { onDelete: "cascade" }),
@@ -123,6 +123,6 @@ export const lifecycleActions = pgTable("phase3a_lifecycle_actions", {
   dispatchState: text("dispatch_state").notNull().default("pending"),
   claimedAt: timestamp("claimed_at", { withTimezone: true }),
 }, table => [
-  uniqueIndex("phase3a_lifecycle_action_identity").on(table.offerId, table.kind),
-  index("phase3a_lifecycle_pending").on(table.occurredAt, table.id).where(sql`${table.dispatchState}='pending'`),
+  uniqueIndex("assignment_lifecycle_actions_offer_id_kind_key").on(table.offerId, table.kind),
+  index("assignment_lifecycle_pending").on(table.occurredAt, table.id).where(sql`${table.dispatchState}='pending'`),
 ]);

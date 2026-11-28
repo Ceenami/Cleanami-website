@@ -27,15 +27,15 @@ export async function discoverNotificationEvents(now = new Date()) {
   const cutoff = notificationWorkflowCutoff();
   if (!cutoff) return;
   const today = toEasternDateString(now);
-  await db.execute(sql`insert into phase3a_notification_events(identity,kind,subscription_id)
+  await db.execute(sql`insert into notification_workflow_events(identity,kind,subscription_id)
     select 'term_end:'||id::text||':'||end_date::text,'term_end',id from subscriptions
     where status::text='active' and end_date=${today}::date+7 on conflict do nothing`);
   const due = await db.select({ id: jobs.id, start: jobs.checkInTime, snapshot: jobs.addonsSnapshot }).from(jobs)
     .where(and(overdueArrivalFilter(), sql`${jobs.checkInTime}>=${cutoff.toISOString()}::timestamptz`, sql`(${jobs.checkInTime} at time zone 'America/New_York')::date=${today}::date`,
-      sql`not exists(select 1 from phase3a_notification_events n where n.identity='gps_overdue:'||${jobs.id}::text||':'||to_char(${jobs.checkInTime} at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')||':'||coalesce(${jobs.addonsSnapshot}->>'arrivalWindow',''))`)).orderBy(jobs.checkInTime, jobs.id).limit(200);
+      sql`not exists(select 1 from notification_workflow_events n where n.identity='gps_overdue:'||${jobs.id}::text||':'||to_char(${jobs.checkInTime} at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')||':'||coalesce(${jobs.addonsSnapshot}->>'arrivalWindow',''))`)).orderBy(jobs.checkInTime, jobs.id).limit(200);
   for (const job of due) {
     const identity = `gps_overdue:${job.id}:${job.start!.toISOString()}:${job.snapshot?.arrivalWindow ?? ""}`;
-    await db.execute(sql`insert into phase3a_notification_events(identity,kind,job_id) values(${identity},'gps_overdue',${job.id}::uuid) on conflict do nothing`);
+    await db.execute(sql`insert into notification_workflow_events(identity,kind,job_id) values(${identity},'gps_overdue',${job.id}::uuid) on conflict do nothing`);
   }
 }
 
@@ -117,8 +117,8 @@ async function messageFor(event: Event, now: Date): Promise<Message | null> {
 export async function dispatchNotificationEvents(now = new Date()) {
   const cutoff = notificationWorkflowCutoff();
   if (!cutoff) return { disabled: true, processed: 0 };
-  const events = rows<Event>(await db.execute(sql`update phase3a_notification_events set state='claimed',claimed_at=clock_timestamp()
-    where identity in(select identity from phase3a_notification_events where state='pending' and created_at>=${cutoff.toISOString()}::timestamptz order by created_at,identity limit 100 for update skip locked)
+  const events = rows<Event>(await db.execute(sql`update notification_workflow_events set state='claimed',claimed_at=clock_timestamp()
+    where identity in(select identity from notification_workflow_events where state='pending' and created_at>=${cutoff.toISOString()}::timestamptz order by created_at,identity limit 100 for update skip locked)
     and state='pending' returning *`));
   for (const event of events) {
     let state = "unknown", outcome: unknown = null, recipient: string | null = null;
@@ -149,7 +149,7 @@ export async function dispatchNotificationEvents(now = new Date()) {
         }
       }
     } catch { outcome = { reason: "dispatch_result_uncertain_review_channel_logs" }; }
-    await db.execute(sql`update phase3a_notification_events set state=${state},recipient=${recipient},outcome=${JSON.stringify(outcome)}::jsonb where identity=${event.identity} and state='claimed'`);
+    await db.execute(sql`update notification_workflow_events set state=${state},recipient=${recipient},outcome=${JSON.stringify(outcome)}::jsonb where identity=${event.identity} and state='claimed'`);
   }
   return { disabled: false, processed: events.length };
 }

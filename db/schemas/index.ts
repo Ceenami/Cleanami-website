@@ -1,5 +1,5 @@
 export * from "./availability.schema";
-export * from "./phase2c.schema";
+export * from "./operations.schema";
 export * from "./assignmentOffers.schema";
 export * from "./availabilitySubmissions.schema";
 export * from "./cleanerAuditLogs.schema";

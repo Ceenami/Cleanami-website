@@ -1,7 +1,7 @@
 import "server-only";
 import { financeContract, entitlement } from "./payment/rental-credit";
 import { db, type Database } from "@/db";
-import { subscriptionTerms, subscriptions, phase2cAudit } from "@/db/schemas";
+import { subscriptionTerms, subscriptions, auditEvents } from "@/db/schemas";
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { toEasternDateString } from "@/lib/time/eastern";
 import { newSignupMinimumPolicy } from "./subscription-minimum.service";
@@ -60,7 +60,7 @@ export async function expireRecordedSubscriptionTerms(now = new Date()) {
       const [current] = await tx.select().from(subscriptions).where(eq(subscriptions.id, term.subscriptionId)).for("update");
       if (!current || !["active", "paused"].includes(current.status)) return;
       await tx.update(subscriptions).set({ status: "expired", updatedAt: now }).where(and(eq(subscriptions.id, term.subscriptionId), inArray(subscriptions.status, ["active", "paused"])));
-      await tx.insert(phase2cAudit).values({ subjectId: current.id, kind: "subscription_term_ended", actorId: "subscription-term-worker", payload: { endDate: term.endDate, policy: term.policy } });
+      await tx.insert(auditEvents).values({ subjectId: current.id, kind: "subscription_term_ended", actorId: "subscription-term-worker", payload: { endDate: term.endDate, policy: term.policy } });
       expired++;
     });
   }

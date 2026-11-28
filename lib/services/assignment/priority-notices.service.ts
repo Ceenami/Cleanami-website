@@ -12,14 +12,14 @@ import { getAppBaseUrl } from "@/lib/app-url";
 /** Durable, independent channel attempts. Claimed/failed outcomes are never replayed. */
 export async function dispatchPriorityNotices() {
   if (!prioritySchemaReady()) return;
-  const notices = rows<{ id: string; plan_id: string; state: string; job_id: string; audience: string; cleaner_id: string | null }>(await db.execute(sql`update phase3a_priority_notices set dispatch_state='claimed',claimed_at=clock_timestamp() where id in(select id from phase3a_priority_notices where dispatch_state='pending' order by created_at limit 100) and dispatch_state='pending' returning *`));
+  const notices = rows<{ id: string; plan_id: string; state: string; job_id: string; audience: string; cleaner_id: string | null }>(await db.execute(sql`update property_priority_notices set dispatch_state='claimed',claimed_at=clock_timestamp() where id in(select id from property_priority_notices where dispatch_state='pending' order by created_at limit 100) and dispatch_state='pending' returning *`));
   for (const notice of notices) {
-    const [plan] = rows<PriorityPlan>(await db.execute(sql`select * from phase3a_priority_plans where id=${notice.plan_id}::uuid`));
+    const [plan] = rows<PriorityPlan>(await db.execute(sql`select * from property_priority_plans where id=${notice.plan_id}::uuid`));
     // Do not send an obsolete "waiting" notice after the plan has closed.
     const approvalReminder = notice.state === "approval_reminder" && plan.state === "pending";
-    const currentReminder = !approvalReminder || rows(await db.execute(sql`select plan_id from phase3a_priority_move_approvals where plan_id=${plan.id}::uuid and state='pending' and response_due_at>clock_timestamp()`)).length > 0;
+    const currentReminder = !approvalReminder || rows(await db.execute(sql`select plan_id from property_priority_move_approvals where plan_id=${plan.id}::uuid and state='pending' and response_due_at>clock_timestamp()`)).length > 0;
     if (notice.state !== plan.state && !approvalReminder || !currentReminder) {
-      await db.execute(sql`update phase3a_priority_notices set dispatch_state='skipped' where id=${notice.id}::uuid and dispatch_state='claimed'`);
+      await db.execute(sql`update property_priority_notices set dispatch_state='skipped' where id=${notice.id}::uuid and dispatch_state='claimed'`);
       continue;
     }
     const title = approvalReminder ? "Priority move confirmation reminder" : notice.state === "pending" ? "Property priority replacement pending" : notice.state === "completed" ? "Property priority assignments updated" : "Property priority move stopped";
@@ -36,6 +36,6 @@ export async function dispatchPriorityNotices() {
         if (!profile?.email || !(await sendTransactionalEmail(profile.email, title, { previewText: title, heading: title, greeting: `Hi ${profile?.fullName ?? "there"},`, bodyLines: [message], ctaLabel: "Review current assignments", ctaUrl: `${getAppBaseUrl()}${url}` }, { trigger: "property_priority", jobId: notice.job_id })).success) failed = true;
       } catch { failed = true; }
     }
-    await db.execute(sql`update phase3a_priority_notices set dispatch_state=${failed ? "failed" : "sent"} where id=${notice.id}::uuid and dispatch_state='claimed'`);
+    await db.execute(sql`update property_priority_notices set dispatch_state=${failed ? "failed" : "sent"} where id=${notice.id}::uuid and dispatch_state='claimed'`);
   }
 }

@@ -4,7 +4,7 @@ import { db } from "@/db";
 import {
   properties,
   propertyChecklistState,
-  phase2cAudit,
+  auditEvents,
   jobs,
   propertyAssignmentPolicy,
 } from "@/db/schemas";
@@ -108,7 +108,7 @@ export async function savePropertyChecklist(
           updatedAt: new Date(),
         },
       });
-    await tx.insert(phase2cAudit).values({
+    await tx.insert(auditEvents).values({
       subjectId: propertyId,
       actorId,
       kind: "checklist_revision",

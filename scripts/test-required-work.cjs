@@ -9,7 +9,7 @@ exports.verify = async ctx => {
   await test('required-work migrations apply privately and reapply without enrolling historical contracts', async()=>{
     await pg.exec('DROP TABLE job_before_requirements,subscription_term_contracts');
     for(const filename of ['0062_phase3a_before_evidence_infrastructure.sql','0064_required_before_evidence.sql','0065_subscription_term_end_contracts.sql']) {
-      const sql=fs.readFileSync(path.join(root,'db/supabase/migrations',filename),'utf8');await pg.exec(sql);await pg.exec(sql);
+      const sql=require('./migration-sql.cjs').migrationSql(filename);await pg.exec(sql);await pg.exec(sql);
     }
     for(const table of ['job_before_requirements','subscription_term_contracts']) {
       assert.equal((await pg.query(`select count(*)::int n from ${table}`)).rows[0].n,0);

@@ -144,7 +144,7 @@ export async function applyRentalCompletion(tx: FinanceTx, jobId: string, expect
   const [owner] = rows<{ customer_id: string }>(await tx.execute(sql`select customer_id from properties where id=${f.property_id}::uuid for share`));
   if (owner?.customer_id !== f.customer_id) throw new RentalFinanceError("Property ownership changed; reconcile its original financial contract");
   const missing = rows(await tx.execute(sql`select x.cleaner_id from jobs_to_cleaners x where x.job_id=${jobId}::uuid and x.role::text in('primary','laundry_lead') and not exists(
-    select 1 from phase3a_assignment_offers o join phase3a_offer_jobs v on v.job_id=o.job_id and v.schedule_version=o.schedule_version where o.job_id=x.job_id and o.cleaner_id=x.cleaner_id and o.role=x.role::text and o.state='accepted')`));
+    select 1 from assignment_offers o join assignment_offer_jobs v on v.job_id=o.job_id and v.schedule_version=o.schedule_version where o.job_id=x.job_id and o.cleaner_id=x.cleaner_id and o.role=x.role::text and o.state='accepted')`));
   if (missing.length) throw new RentalFinanceError("Working acceptance changed before settlement; review worker obligations");
   const paid = await operation(`clean:${jobId}`, tx);
   if (expected.due && (!paid || !["paid", "waived"].includes(paid.state) || paid.cents !== expected.due)) throw new RentalFinanceError("Supplemental or clean payment is not settled");
@@ -172,8 +172,8 @@ export async function cancelFinancialJob(jobId: string, source: "customer" | "ad
     if (!["assigned", "unassigned"].includes(job.status ?? "") || packet || lead <= 0) throw new RentalFinanceError("Started/past jobs need separately reviewed cancellation");
     const late = source === "customer" && isLateFinancialCancellation(job.checkInTime!, new Date(clock.now));
     const assignments = await tx.query.jobsToCleaners.findMany({ where: eq(jobsToCleaners.jobId, jobId), with: { cleaner: true } });
-    const accepted = rows<{ cleaner_id: string; role: string; version: number }>(await tx.execute(sql`select o.cleaner_id,o.role,o.version from phase3a_assignment_offers o
-      join phase3a_offer_jobs v on v.job_id=o.job_id and v.schedule_version=o.schedule_version
+    const accepted = rows<{ cleaner_id: string; role: string; version: number }>(await tx.execute(sql`select o.cleaner_id,o.role,o.version from assignment_offers o
+      join assignment_offer_jobs v on v.job_id=o.job_id and v.schedule_version=o.schedule_version
       join jobs_to_cleaners x on x.job_id=o.job_id and x.cleaner_id=o.cleaner_id and x.role::text=o.role
       where o.job_id=${jobId}::uuid and o.state='accepted' and o.role in('primary','laundry_lead')`));
     const paid = late ? assignments.filter(a => accepted.some(o => o.cleaner_id === a.cleanerId && o.role === a.role)) : [];
@@ -198,7 +198,7 @@ export async function cancelFinancialJob(jobId: string, source: "customer" | "ad
       ${json({ source, acceptedOffers: accepted, payouts: terms.map(({ assignment, pay }) => ({ cleanerId: assignment.cleanerId, role: assignment.role, rateCents: assignment.frozenHourlyRateCents, expectedHours: job.expectedHours, laundryLoads: job.addonsSnapshot?.laundryLoads ?? 0, urgentBonus: assignment.urgentBonus, cents: Math.round(pay.total * 100) })) })}) on conflict do nothing`);
     // Keep assignment/pay history. Offer invalidation and authorization derive
     // from canceled status; no timer may now turn standby into working pay.
-    await tx.execute(sql`update phase3a_assignment_offers set state='revoked',revoked_at=clock_timestamp(),reason='job_canceled' where job_id=${jobId}::uuid and state in('pending','accepted')`);
+    await tx.execute(sql`update assignment_offers set state='revoked',revoked_at=clock_timestamp(),reason='job_canceled' where job_id=${jobId}::uuid and state in('pending','accepted')`);
     await financeNotice(tx, `cancel:${jobId}`, f.customer_id, jobId, late ? "Clean late canceled" : "Clean canceled",
       [late ? `Late-cancellation fee assessed: $${(f.quote.chargeAmountCents / 100).toFixed(2)}. See the job portal for its current collection, waiver or refund status.` : "No late-cancellation fee.",
         "Your unused first-clean prepayment remains available for this property. The clean was canceled, not completed."]);

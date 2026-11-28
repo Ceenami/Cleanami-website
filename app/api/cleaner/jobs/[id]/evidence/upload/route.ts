@@ -6,7 +6,7 @@ import {
   evidencePackets,
   jobs,
   jobsToCleaners,
-  phase2cAudit,
+  auditEvents,
 } from "@/db/schemas";
 import { validCaptureTime } from "@/lib/cleaner/evidence-input";
 import { recordEvidenceUploadStatus } from "@/lib/services/evidence-upload-status";
@@ -299,11 +299,11 @@ export async function POST(
         ))
       )
         return "The visit changed; evidence is no longer writable.";
-      const existing = await tx.query.phase2cAudit.findFirst({
+      const existing = await tx.query.auditEvents.findFirst({
         where: and(
-          eq(phase2cAudit.subjectId, jobId),
-          eq(phase2cAudit.kind, "evidence_photo_uploaded"),
-          sql`${phase2cAudit.payload}->>'path' = ${filePath}`,
+          eq(auditEvents.subjectId, jobId),
+          eq(auditEvents.kind, "evidence_photo_uploaded"),
+          sql`${auditEvents.payload}->>'path' = ${filePath}`,
         ),
       });
       if (existing) {
@@ -315,7 +315,7 @@ export async function POST(
           return "This upload identity already belongs to a different capture.";
         return null;
       }
-      await tx.insert(phase2cAudit).values({
+      await tx.insert(auditEvents).values({
         subjectId: jobId,
         actorId: cleanerId,
         kind: "evidence_photo_uploaded",

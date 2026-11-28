@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/db";
-import { availability, availabilityDays, phase2cAudit } from "@/db/schemas";
+import { availability, availabilityDays, auditEvents } from "@/db/schemas";
 import { and, eq, sql } from "drizzle-orm";
 import { getAdminAuth } from "@/lib/admin-auth";
 import {
@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
             updatedAt: new Date(),
           },
         });
-      await tx.insert(phase2cAudit).values({
+      await tx.insert(auditEvents).values({
         subjectId: body.cleanerId,
         actorId: auth.actorId!,
         kind: "availability_reopened",

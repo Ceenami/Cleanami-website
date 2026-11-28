@@ -6,21 +6,21 @@ exports.verify=async function(ctx){
  const life=require(path.join(root,'lib/services/assignment/lifecycle.service.ts')),priority=require(path.join(root,'lib/services/assignment/priority.service.ts'));
  const sql=async(q,args=[]) => (await pg.query(q,args)).rows;
  const members=id=>db.select().from(schema.jobsToCleaners).where(eq(schema.jobsToCleaners.jobId,id));
- const migration=fs.readFileSync(path.join(root,'db/supabase/migrations/0069_phase3a_assignment_completion.sql'),'utf8');
+ const migration=require('./migration-sql.cjs').migrationSql('0069_phase3a_assignment_completion.sql');
  await test('completion SQL reapplies privately without changing assignments, offers, pay or enrolled policies',async()=>{
-  const snapshot=async()=>JSON.stringify(await sql("select jsonb_build_object('jobs',(select jsonb_agg(to_jsonb(x)) from jobs x),'members',(select jsonb_agg(to_jsonb(x)) from jobs_to_cleaners x),'offers',(select jsonb_agg(to_jsonb(x)) from phase3a_assignment_offers x),'pay',(select jsonb_agg(to_jsonb(x)) from payouts x)) v"));
+  const snapshot=async()=>JSON.stringify(await sql("select jsonb_build_object('jobs',(select jsonb_agg(to_jsonb(x)) from jobs x),'members',(select jsonb_agg(to_jsonb(x)) from jobs_to_cleaners x),'offers',(select jsonb_agg(to_jsonb(x)) from assignment_offers x),'pay',(select jsonb_agg(to_jsonb(x)) from payouts x)) v"));
   const before=await snapshot();await pg.exec(migration);await pg.exec(migration);assert.equal(await snapshot(),before);
-  assert.equal((await sql('select count(*)::int n from phase3a_offer_jobs where automation_policy is not null'))[0].n,0);
-  assert.equal((await sql("select relrowsecurity v from pg_class where oid='phase3a_priority_move_approvals'::regclass"))[0].v,true);
-  for(const role of ['anon','authenticated'])assert.equal((await sql("select has_table_privilege($1,'phase3a_priority_move_approvals','SELECT,INSERT,UPDATE,DELETE') v",[role]))[0].v,false);
+  assert.equal((await sql('select count(*)::int n from assignment_offer_jobs where automation_policy is not null'))[0].n,0);
+  assert.equal((await sql("select relrowsecurity v from pg_class where oid='property_priority_move_approvals'::regclass"))[0].v,true);
+  for(const role of ['anon','authenticated'])assert.equal((await sql("select has_table_privilege($1,'property_priority_move_approvals','SELECT,INSERT,UPDATE,DELETE') v",[role]))[0].v,false);
  });
  function enable(){Object.assign(process.env,{ASSIGNMENT_OFFERS_SCHEMA_READY:'true',ASSIGNMENT_OFFERS_ENROLLMENT:'true',ASSIGNMENT_LIFECYCLE_SCHEMA_READY:'true',ASSIGNMENT_LIFECYCLE_ENROLLMENT:'true',ASSIGNMENT_PRIORITY_SCHEMA_READY:'true',ASSIGNMENT_PRIORITY_ENROLLMENT:'true',ASSIGNMENT_EXCEPTIONS_SCHEMA_READY:'true',ASSIGNMENT_EXCEPTIONS_ENROLLMENT:'true'});}
  enable();const made=[];let caseNumber=0;
  async function make(lead=100,options={}){const f=await fixture({...options,startAt:new Date(Date.now()+lead*H)});made.push(f.job.id);return f;}
  async function check(name,run){const first=made.length;await test('completion '+name,async()=>{try{await run();}finally{enable();setFailures(false,false);for(const id of made.slice(first))await db.update(schema.jobs).set({status:'canceled'}).where(eq(schema.jobs.id,id));}});}
  const worker=async f=>(await current(f.job.id)).find(o=>o.role!=='backup');
- const reconfs=id=>sql('select r.* from phase3a_reconfirmations r join phase3a_assignment_offers o on o.id=r.offer_id where o.job_id=$1',[id]);
- const actions=id=>sql('select a.* from phase3a_lifecycle_actions a join phase3a_assignment_offers o on o.id=a.offer_id where o.job_id=$1',[id]);
+ const reconfs=id=>sql('select r.* from assignment_reconfirmations r join assignment_offers o on o.id=r.offer_id where o.job_id=$1',[id]);
+ const actions=id=>sql('select a.* from assignment_lifecycle_actions a join assignment_offers o on o.id=a.offer_id where o.job_id=$1',[id]);
  async function tick(at=new Date()){const result=await life.processAssignmentLifecycle(new Date(at));assert.deepEqual(result.errors,[]);return result;}
  async function acceptAll(f){for(const o of await current(f.job.id))if(o.state==='pending')await reply(o);}
  async function addCandidate(f,propertyId,tier='preferred_backup',extra={}){
@@ -31,37 +31,37 @@ exports.verify=async function(ctx){
   if(tier)await db.insert(schema.propertyCleaners).values({propertyId,cleanerId:c.id,tier});return c;
  }
  await check('new jobs pin complete policy and backup/working offers receive the scope windows',async()=>{
-  const f=await make();assert.equal((await sql('select automation_policy from phase3a_offer_jobs where job_id=$1',[f.job.id]))[0].automation_policy,'phase3a-complete-2026-11-13');
+  const f=await make();assert.equal((await sql('select automation_policy from assignment_offer_jobs where job_id=$1',[f.job.id]))[0].automation_policy,'phase3a-complete-2026-11-13');
   for(const o of await current(f.job.id)){assert.equal(o.deadline_gate,null);assert.equal(+new Date(o.response_due_at)-+new Date(o.offered_at),12*H);}
  });
  await check('new working rates freeze without repricing after a profile or leader edit',async()=>{
   const f=await make(),before=(await members(f.job.id)).find(x=>x.cleanerId===f.cleaner.id);assert.equal(before.frozenHourlyRateCents,1700);
   await db.update(schema.cleaners).set({hourlyRateCents:2500}).where(eq(schema.cleaners.id,f.cleaner.id));await db.update(schema.jobsToCleaners).set({isTeamLeader:false}).where(and(eq(schema.jobsToCleaners.jobId,f.job.id),eq(schema.jobsToCleaners.cleanerId,f.cleaner.id)));
   assert.equal((await members(f.job.id)).find(x=>x.cleanerId===f.cleaner.id).frozenHourlyRateCents,1700);
-  await assert.rejects(()=>sql('update phase3a_offer_jobs set automation_policy=null where job_id=$1',[f.job.id]),/frozen/);
+  await assert.rejects(()=>sql('update assignment_offer_jobs set automation_policy=null where job_id=$1',[f.job.id]),/frozen/);
  });
  await check('SQL and pure capped timing agree at exact tiers and near/past-start boundaries',async()=>{
   const f=await make(100,{backups:0});let old=await worker(f);
   for(const lead of [72*H+1,72*H,24*H,24*H-1,30*60000,15*60000,1,0,-1]){
-   await sql("update phase3a_assignment_offers set state='revoked',revoked_at=now() where id=$1",[old.id]);
-   const offered=new Date(+f.job.checkInTime-lead);old=(await sql('insert into phase3a_assignment_offers(job_id,cleaner_id,role,schedule_version,offered_at) values($1,$2,$3,1,$4) returning *',[f.job.id,f.cleaner.id,'primary',offered.toISOString()]))[0];
+   await sql("update assignment_offers set state='revoked',revoked_at=now() where id=$1",[old.id]);
+   const offered=new Date(+f.job.checkInTime-lead);old=(await sql('insert into assignment_offers(job_id,cleaner_id,role,schedule_version,offered_at) values($1,$2,$3,1,$4) returning *',[f.job.id,f.cleaner.id,'primary',offered.toISOString()]))[0];
    const expected=policy.cappedResponseTimes(offered,f.job.checkInTime);assert.equal(+new Date(old.response_due_at),+expected.dueAt);assert.equal(+new Date(old.response_reminder_at),+expected.reminderAt);assert.equal(old.deadline_gate,null);
   }
  });
  await check('near-start response closes at start and no post-start promotion or acceptance is permitted',async()=>{
   const f=await make(0.25),o=await worker(f);assert.equal(+new Date(o.response_due_at),+f.job.checkInTime);
-  await tick(+f.job.checkInTime+1000);assert.equal((await sql('select state from phase3a_assignment_offers where id=$1',[o.id]))[0].state,'revoked');await assert.rejects(()=>reply(o));
+  await tick(+f.job.checkInTime+1000);assert.equal((await sql('select state from assignment_offers where id=$1',[o.id]))[0].state,'revoked');await assert.rejects(()=>reply(o));
   assert.equal((await current(f.job.id)).filter(x=>x.replaces_cleaner_id).length,0);assert.ok((await members(f.job.id)).some(x=>x.cleanerId===f.cleaner.id));
  });
  await check('expired standby is retired, never promoted or repeatedly reoffered, and qualified fallback receives a fresh deadline',async()=>{
   const f=await make(),w=await worker(f);await reply(w);const b=(await current(f.job.id)).find(o=>o.role==='backup'),fallback=await addCandidate(f,f.property.id,'on_call');
-  await tick(+new Date(b.response_due_at)+1);assert.equal((await sql('select reason from phase3a_assignment_offers where id=$1',[b.id]))[0].reason,'response_deadline_expired');
+  await tick(+new Date(b.response_due_at)+1);assert.equal((await sql('select reason from assignment_offers where id=$1',[b.id]))[0].reason,'response_deadline_expired');
   assert.ok(!(await members(f.job.id)).some(x=>x.cleanerId===b.cleaner_id));const fresh=(await current(f.job.id)).find(o=>o.cleaner_id===fallback.id);assert.equal(fresh.role,'backup');assert.ok(fresh.response_due_at);await reply(fresh);
   assert.ok((await members(f.job.id)).some(x=>x.cleanerId===f.cleaner.id&&x.role==='primary'));assert.ok((await actions(f.job.id)).some(x=>x.kind==='offer_expired'));
  });
  await check('promoted working proposals receive deadlines and their expiry retains the current accepted worker',async()=>{
   const f=await make();await acceptAll(f);const original=(await members(f.job.id)).find(x=>x.cleanerId===f.cleaner.id),p=await svc.offerPairedPromotion(f.job.id,f.cleaner.id,'synthetic-admin');
-  assert.ok(p.response_due_at);assert.equal(p.deadline_gate,null);await tick(+new Date(p.response_due_at)+1);assert.equal((await sql('select reason from phase3a_assignment_offers where id=$1',[p.id]))[0].reason,'response_deadline_expired');
+  assert.ok(p.response_due_at);assert.equal(p.deadline_gate,null);await tick(+new Date(p.response_due_at)+1);assert.equal((await sql('select reason from assignment_offers where id=$1',[p.id]))[0].reason,'response_deadline_expired');
   assert.deepEqual((await members(f.job.id)).find(x=>x.cleanerId===f.cleaner.id),original);assert.ok(!(await members(f.job.id)).some(x=>x.cleanerId===p.cleaner_id));
  });
  await check('reschedules invalidate old responses and give each fresh working/backup duty an automatic deadline',async()=>{
@@ -91,9 +91,9 @@ exports.verify=async function(ctx){
   await db.transaction(async tx=>{await svc.enrollOfferJob(tx,target.id);for(let i=0;i<incumbents.length;i++)await tx.insert(schema.jobsToCleaners).values({jobId:target.id,cleanerId:incumbents[i].id,role:laundry&&i===0?'laundry_lead':'primary'});await tx.update(schema.jobs).set({status:'assigned'}).where(eq(schema.jobs.id,target.id));});
   for(const o of await current(target.id))await reply(o);return {...f,target:{...target,status:'assigned'},targetProperty:p,incumbents};
  }
- const plans=id=>sql('select * from phase3a_priority_plans where target_job_id=$1 order by created_at',[id]);
- const promotion=p=>sql('select * from phase3a_assignment_offers where id=$1',[p.replacement_offer_id]).then(x=>x[0]);
- const approval=p=>sql('select * from phase3a_priority_move_approvals where plan_id=$1',[p.id]).then(x=>x[0]);
+ const plans=id=>sql('select * from property_priority_plans where target_job_id=$1 order by created_at',[id]);
+ const promotion=p=>sql('select * from assignment_offers where id=$1',[p.replacement_offer_id]).then(x=>x[0]);
+ const approval=p=>sql('select * from property_priority_move_approvals where plan_id=$1',[p.id]).then(x=>x[0]);
  async function plan(f){const p=await priority.planPropertyPriority(f.target.id,'synthetic-admin');assert.ok(p,'Expected safe staffed-target plan');return p;}
  const approve=async(f,p,response='accepted',patch={})=>priority.respondToPriorityMove({sourceJobId:f.job.id,cleanerId:f.cleaner.id,planId:p.id,targetScheduleVersion:(await approval(p)).target_schedule_version,response,...patch});
  async function atProposalTime(at,work){const OriginalDate=global.Date;global.Date=class extends OriginalDate{constructor(...args){super(...(args.length?args:[at]));}};try{return await work();}finally{global.Date=OriginalDate;}}
@@ -102,15 +102,15 @@ exports.verify=async function(ctx){
   await reply(o);assert.equal((await plans(f.target.id))[0].state,'pending');assert.equal(JSON.stringify(await members(f.target.id)),before);assert.equal(JSON.stringify(await members(f.job.id)),donor);
   await priority.processPriorityPlans();assert.equal((await plans(f.target.id))[0].state,'pending');const result=await approve(f,p);assert.equal(result.state,'completed');assert.equal(result.destination,`/cleaner/jobs/${f.target.id}`);
   assert.ok((await members(f.target.id)).some(x=>x.cleanerId===f.cleaner.id&&x.role==='primary'));assert.ok(!(await members(f.target.id)).some(x=>x.cleanerId===f.incumbents[0].id));assert.ok((await current(f.target.id)).some(x=>x.cleaner_id===f.cleaner.id&&x.state==='accepted'));
-  await approve(f,p);assert.equal((await sql("select count(*)::int n from phase3a_priority_events where plan_id=$1 and state='completed'",[p.id]))[0].n,1);
+  await approve(f,p);assert.equal((await sql("select count(*)::int n from property_priority_events where plan_id=$1 and state='completed'",[p.id]))[0].n,1);
  });
  await check('incoming main confirmation first also waits for donor replacement and exact retries are idempotent',async()=>{
   const f=await makePriority(),p=await plan(f),before=JSON.stringify(await members(f.target.id));assert.equal((await approve(f,p)).state,'pending');assert.equal(JSON.stringify(await members(f.target.id)),before);await approve(f,p);await reply(await promotion(p));assert.equal((await plans(f.target.id))[0].state,'completed');
-  const accepted=await sql("select e.actor_id from phase3a_offer_events e join phase3a_assignment_offers o on o.id=e.offer_id where o.job_id=$1 and o.cleaner_id=$2 and e.kind='accepted'",[f.target.id,f.cleaner.id]);assert.deepEqual(accepted.map(x=>x.actor_id),[f.cleaner.id]);
+  const accepted=await sql("select e.actor_id from assignment_offer_events e join assignment_offers o on o.id=e.offer_id where o.job_id=$1 and o.cleaner_id=$2 and e.kind='accepted'",[f.target.id,f.cleaner.id]);assert.deepEqual(accepted.map(x=>x.actor_id),[f.cleaner.id]);
  });
  await check('priority proposal halfway reminders deduplicate and are suppressed after acceptance',async()=>{
-  const f=await makePriority(),p=await atProposalTime(Date.now()-7*H,()=>plan(f));await priority.processPriorityPlans();await priority.processPriorityPlans();const reminders=await sql("select * from phase3a_priority_notices where plan_id=$1 and state='approval_reminder'",[p.id]);assert.equal(reminders.length,1);
-  await approve(f,p);await priority.dispatchPriorityNotices();assert.equal((await sql('select dispatch_state from phase3a_priority_notices where id=$1',[reminders[0].id]))[0].dispatch_state,'skipped');
+  const f=await makePriority(),p=await atProposalTime(Date.now()-7*H,()=>plan(f));await priority.processPriorityPlans();await priority.processPriorityPlans();const reminders=await sql("select * from property_priority_notices where plan_id=$1 and state='approval_reminder'",[p.id]);assert.equal(reminders.length,1);
+  await approve(f,p);await priority.dispatchPriorityNotices();assert.equal((await sql('select dispatch_state from property_priority_notices where id=$1',[reminders[0].id]))[0].dispatch_state,'skipped');
  });
  await check('an expired main proposal stops without moving either team or accepting a late reply',async()=>{
   const f=await makePriority(),p=await atProposalTime(Date.now()-13*H,()=>plan(f)),before=JSON.stringify(await members(f.target.id));await priority.processPriorityPlans();assert.equal((await plans(f.target.id))[0].reason,'priority_move_response_expired');assert.equal((await approval(p)).state,'revoked');assert.equal(JSON.stringify(await members(f.target.id)),before);await assert.rejects(()=>approve(f,p));assert.ok((await members(f.job.id)).some(x=>x.cleanerId===f.cleaner.id));
@@ -136,7 +136,7 @@ exports.verify=async function(ctx){
  await check('future old-policy offers are reissued with new deadlines while old acceptance/pay remains intact',async()=>{
   delete process.env.ASSIGNMENT_EXCEPTIONS_ENROLLMENT;const f=await makePriority();const old=await current(f.job.id),oldTerms=JSON.stringify(await members(f.job.id));enable();
   // The working offer remains accepted; reissue the pending backup only.
-  await sql("update phase3a_assignment_offers set state='revoked',revoked_at=now() where id=$1",[old.find(o=>o.role==='backup').id]);await svc.repairPairedBackups(f.job.id);const pending=(await current(f.job.id)).find(o=>o.role==='backup');assert.equal(pending.response_due_at,null);
+  await sql("update assignment_offers set state='revoked',revoked_at=now() where id=$1",[old.find(o=>o.role==='backup').id]);await svc.repairPairedBackups(f.job.id);const pending=(await current(f.job.id)).find(o=>o.role==='backup');assert.equal(pending.response_due_at,null);
   assert.equal(await priority.planPropertyPriority(f.target.id),null);const fresh=(await current(f.job.id)).find(o=>o.role==='backup');assert.notEqual(fresh.id,pending.id);assert.ok(fresh.response_due_at);assert.equal((await current(f.job.id)).find(o=>o.role!=='backup').state,'accepted');assert.equal(JSON.stringify(await members(f.job.id)),oldTerms);
  });
  await check('multi-worker priority handoff preserves headcounts, retained role acceptance and Laundry Lead/hot-tub qualifications',async()=>{
@@ -157,7 +157,7 @@ exports.verify=async function(ctx){
  });
  await check('forged cleaner/source/version responses cannot mutate another priority proposal',async()=>{
   const f=await makePriority(),p=await plan(f);for(const patch of [{cleanerId:uuid()},{sourceJobId:uuid()},{targetScheduleVersion:99}])await assert.rejects(()=>approve(f,p,'accepted',patch));assert.equal((await approval(p)).state,'pending');
-  await assert.rejects(()=>sql("update phase3a_priority_move_approvals set details='{}' where plan_id=$1",[p.id]),/frozen/);await assert.rejects(()=>sql('delete from phase3a_priority_move_approvals where plan_id=$1',[p.id]),/frozen/);
+  await assert.rejects(()=>sql("update property_priority_move_approvals set details='{}' where plan_id=$1",[p.id]),/frozen/);await assert.rejects(()=>sql('delete from property_priority_move_approvals where plan_id=$1',[p.id]),/frozen/);
  });
  await check('cleaner API exposes only own proposal and scoped response; committed replies remain idempotent after membership moves',async()=>{
   const f=await makePriority(),p=await plan(f);let cid=null;replace('lib/cleaner-auth.ts',{getCleanerAuth:async()=>({cleanerId:cid,error:cid?null:'Unauthorized'}),cleanerAuthErrorStatus:()=>401,requireCleanerJobAssignment:async(cleanerId,jobId)=>({error:(await members(jobId)).some(x=>x.cleanerId===cleanerId)?null:'Forbidden'})});
@@ -185,15 +185,15 @@ exports.verify=async function(ctx){
   await db.update(schema.jobs).set({status:'in-progress'}).where(eq(schema.jobs.id,f.job.id));assert.equal((await post({action:'upgrade_future_policy'})).status,409);
  });
  await check('priority preparation never resets a missed working deadline automatically',async()=>{
-  const f=await make(),w=await worker(f);await tick(+new Date(w.response_due_at)+1);const count=(await sql('select * from phase3a_assignment_offers where job_id=$1 and cleaner_id=$2',[f.job.id,f.cleaner.id])).length;
-  const prep=require(path.join(root,'lib/services/assignment/priority-preparation.ts'));await prep.prepareFuturePriorityJob(f.job.id);assert.equal((await sql('select * from phase3a_assignment_offers where job_id=$1 and cleaner_id=$2',[f.job.id,f.cleaner.id])).length,count);
+  const f=await make(),w=await worker(f);await tick(+new Date(w.response_due_at)+1);const count=(await sql('select * from assignment_offers where job_id=$1 and cleaner_id=$2',[f.job.id,f.cleaner.id])).length;
+  const prep=require(path.join(root,'lib/services/assignment/priority-preparation.ts'));await prep.prepareFuturePriorityJob(f.job.id);assert.equal((await sql('select * from assignment_offers where job_id=$1 and cleaner_id=$2',[f.job.id,f.cleaner.id])).length,count);
  });
  await check('upgrading old policy preserves the identity/deadline of an already timed pending working offer',async()=>{
   delete process.env.ASSIGNMENT_EXCEPTIONS_ENROLLMENT;const f=await make(),w=await worker(f);enable();await require(path.join(root,'lib/services/assignment/priority-preparation.ts')).prepareFuturePriorityJob(f.job.id);
   const after=(await current(f.job.id)).find(o=>o.cleaner_id===w.cleaner_id);assert.equal(after.id,w.id);assert.equal(+new Date(after.response_due_at),+new Date(w.response_due_at));assert.equal(after.state,'pending');
  });
  await check('new enrollment remains off by default and existing marked readers do not depend on enrollment staying enabled',async()=>{
-  const f=await make(23);await acceptAll(f);delete process.env.ASSIGNMENT_EXCEPTIONS_ENROLLMENT;await tick();assert.ok((await reconfs(f.job.id)).every(r=>r.state==='confirmed'));const legacy=await make();assert.equal((await sql('select automation_policy from phase3a_offer_jobs where job_id=$1',[legacy.job.id]))[0].automation_policy,null);
+  const f=await make(23);await acceptAll(f);delete process.env.ASSIGNMENT_EXCEPTIONS_ENROLLMENT;await tick();assert.ok((await reconfs(f.job.id)).every(r=>r.state==='confirmed'));const legacy=await make();assert.equal((await sql('select automation_policy from assignment_offer_jobs where job_id=$1',[legacy.job.id]))[0].automation_policy,null);
  });
 };
 if(require.main===module){const result=require('node:child_process').spawnSync(process.execPath,['--require',path.join(__dirname,'test-assignment-offers.cjs'),path.join(__dirname,'test-job-execution.cjs'),'--with-schedule-upgrade','--phase2c','--assignment-offers','--assignment-lifecycle','--property-priority','--assignment-completion'],{stdio:'inherit',env:process.env,windowsHide:true});process.exitCode=result.status??1;}

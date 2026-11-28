@@ -76,9 +76,9 @@ async function setup() {
     await pg.exec(`CREATE TABLE "${table.name}" (${columns.join(",")});`);
   }
   // Actual production keys used by ON CONFLICT, not a JS mock of deduplication.
-  await pg.exec(`CREATE UNIQUE INDEX phase2c_reminder_dedupe_idx ON phase2c_reminder_deliveries(cleaner_id, period_start, stage);
+  await pg.exec(`CREATE UNIQUE INDEX availability_reminder_deliveries_dedupe_key ON availability_reminder_deliveries(cleaner_id, period_start, stage);
     CREATE UNIQUE INDEX availability_submission_test_key ON cleaner_availability_submissions(cleaner_id, period_start);
-    ALTER TABLE phase2c_availability_days ADD PRIMARY KEY(cleaner_id, date);`);
+    ALTER TABLE cleaner_availability_days ADD PRIMARY KEY(cleaner_id, date);`);
 }
 async function cleaner(values = {}) {
   return (await db.insert(schema.cleaners).values({ fullName: "Synthetic cleaner", email: `${crypto.randomUUID()}@example.invalid`, accountStatus: "active", eligibleForAssignments: true, ...values }).returning())[0];

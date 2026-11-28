@@ -6,7 +6,7 @@ import {
   assignmentRuns,
   publicJobNotes,
   evidenceDrafts,
-  phase2cAudit,
+  auditEvents,
   jobs,
   propertyChecklistState,
   cleaners,
@@ -65,15 +65,15 @@ export async function GET(
     .from(cleaners);
   const uploadEvents = await db
     .select({
-      kind: phase2cAudit.kind,
-      actorId: phase2cAudit.actorId,
-      payload: phase2cAudit.payload,
+      kind: auditEvents.kind,
+      actorId: auditEvents.actorId,
+      payload: auditEvents.payload,
     })
-    .from(phase2cAudit)
+    .from(auditEvents)
     .where(
       and(
-        eq(phase2cAudit.subjectId, id),
-        inArray(phase2cAudit.kind, [
+        eq(auditEvents.subjectId, id),
+        inArray(auditEvents.kind, [
           "evidence_upload_state",
           "evidence_photo_uploaded",
         ]),
@@ -190,7 +190,7 @@ export async function POST(
           );
         return;
       }
-      await tx.insert(phase2cAudit).values({
+      await tx.insert(auditEvents).values({
         subjectId: id,
         kind: "public_note_published",
         actorId: auth.actorId!,

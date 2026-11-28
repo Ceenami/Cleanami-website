@@ -36,8 +36,8 @@ async function jobFixture(owner,lead=48*3600000,addon={}){
 async function worker(job,role='primary',accepted=true){
   const [cleaner]=await db.insert(schema.cleaners).values({fullName:'Synthetic Worker',email:crypto.randomUUID()+'@example.invalid'}).returning();
   await db.insert(schema.jobsToCleaners).values({jobId:job.id,cleanerId:cleaner.id,role,frozenHourlyRateCents:1900});
-  await db.execute(sql`insert into phase3a_offer_jobs(job_id) values(${job.id}::uuid) on conflict do nothing`);
-  await db.execute(sql`insert into phase3a_assignment_offers(job_id,cleaner_id,role,version,schedule_version,state,responded_at) values(${job.id}::uuid,${cleaner.id}::uuid,${role},${Math.floor(Math.random()*1000000000)},1,${accepted?'accepted':'pending'},${accepted?new Date().toISOString():null}::timestamptz)`);
+  await db.execute(sql`insert into assignment_offer_jobs(job_id) values(${job.id}::uuid) on conflict do nothing`);
+  await db.execute(sql`insert into assignment_offers(job_id,cleaner_id,role,version,schedule_version,state,responded_at) values(${job.id}::uuid,${cleaner.id}::uuid,${role},${Math.floor(Math.random()*1000000000)},1,${accepted?'accepted':'pending'},${accepted?new Date().toISOString():null}::timestamptz)`);
   return cleaner;
 }
 async function finalEvidence(job){await db.update(schema.jobs).set({status:'awaiting_capture'}).where(eq(schema.jobs.id,job.id));await db.insert(schema.evidencePackets).values({jobId:job.id,status:'complete',finalEvidenceSubmittedAt:new Date(),gpsCheckInTimestamp:new Date(),gpsCheckOutTimestamp:new Date(),isChecklistComplete:true});}

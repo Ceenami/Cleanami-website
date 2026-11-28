@@ -3,18 +3,18 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
 exports.verify=async function(ctx){
  const {db,pg,schema,seed,row,test,root,uuid,replace,fixture,current,reply,svc,engine,channels,emails,alerts,setFailures}=ctx;
  const {eq,and}=require('drizzle-orm');
- const migration=fs.readFileSync(path.join(root,'db/supabase/migrations/0060_phase3a_property_priority.sql'),'utf8');
+ const migration=require('./migration-sql.cjs').migrationSql('0060_phase3a_property_priority.sql');
  await test('M6 migration reapplies privately without changing jobs, money, assignments or offers',async()=>{
-  const snapshot=async()=>JSON.stringify((await pg.query("select jsonb_build_object('jobs',(select jsonb_agg(to_jsonb(j)) from jobs j),'members',(select jsonb_agg(to_jsonb(x)) from jobs_to_cleaners x),'offers',(select jsonb_agg(to_jsonb(o)) from phase3a_assignment_offers o),'payouts',(select jsonb_agg(to_jsonb(p)) from payouts p)) v")).rows);
+  const snapshot=async()=>JSON.stringify((await pg.query("select jsonb_build_object('jobs',(select jsonb_agg(to_jsonb(j)) from jobs j),'members',(select jsonb_agg(to_jsonb(x)) from jobs_to_cleaners x),'offers',(select jsonb_agg(to_jsonb(o)) from assignment_offers o),'payouts',(select jsonb_agg(to_jsonb(p)) from payouts p)) v")).rows);
   const before=await snapshot();await pg.exec(migration);await pg.exec(migration);assert.equal(await snapshot(),before);
-  for(const table of ['phase3a_priority_plans','phase3a_priority_events','phase3a_priority_notices']){
+  for(const table of ['property_priority_plans','property_priority_events','property_priority_notices']){
    assert.equal((await pg.query(`select relrowsecurity from pg_class where oid='${table}'::regclass`)).rows[0].relrowsecurity,true);
    for(const role of ['anon','authenticated'])assert.equal((await pg.query(`select has_table_privilege('${role}','${table}','SELECT,INSERT,UPDATE,DELETE') v`)).rows[0].v,false);
   }
  });
  Object.assign(process.env,{ASSIGNMENT_OFFERS_SCHEMA_READY:'true',ASSIGNMENT_OFFERS_ENROLLMENT:'true',ASSIGNMENT_LIFECYCLE_SCHEMA_READY:'true',ASSIGNMENT_LIFECYCLE_ENROLLMENT:'true',ASSIGNMENT_PRIORITY_SCHEMA_READY:'true',ASSIGNMENT_PRIORITY_ENROLLMENT:'true'});
  const priority=require(path.join(root,'lib/services/assignment/priority.service.ts'));
- const plans=async id=>(await pg.query('select * from phase3a_priority_plans where target_job_id=$1 order by created_at',[id])).rows;
+ const plans=async id=>(await pg.query('select * from property_priority_plans where target_job_id=$1 order by created_at',[id])).rows;
  const members=async id=>await db.select().from(schema.jobsToCleaners).where(eq(schema.jobsToCleaners.jobId,id));
  const made=[];let caseNumber=0;
  async function make(options={}){
@@ -27,7 +27,7 @@ exports.verify=async function(ctx){
   return {...f,target,targetProperty:p};
  }
  async function plan(f){const p=await priority.planPropertyPriority(f.target.id,'synthetic-admin');assert.ok(p,'Expected a safe plan');return p;}
- async function promotion(p){return (await pg.query('select * from phase3a_assignment_offers where id=$1',[p.replacement_offer_id])).rows[0];}
+ async function promotion(p){return (await pg.query('select * from assignment_offers where id=$1',[p.replacement_offer_id])).rows[0];}
  async function addCandidate(f,propertyId,tier='preferred_backup',extra={}){
   const c=(await seed()).cleaner;
   await db.update(schema.cleaners).set({accountStatus:'active',eligibleForAssignments:true,reliabilityScore:'95',...extra}).where(eq(schema.cleaners.id,c.id));
@@ -55,11 +55,11 @@ exports.verify=async function(ctx){
   const fresh=(await current(f.target.id)).find(x=>x.cleaner_id===f.cleaner.id);assert.equal(fresh.state,'pending');assert.equal((await svc.readOfferCoverage(f.target.id)).complete,false);
   await assert.rejects(()=>db.update(schema.jobs).set({status:'in-progress'}).where(eq(schema.jobs.id,f.target.id)));
   await reply(fresh);assert.equal((await svc.readOfferCoverage(f.target.id)).complete,false); // missing paired backup stays visible
-  const events=(await pg.query('select state from phase3a_priority_events where plan_id=$1 order by id',[p.id])).rows;assert.deepEqual(events.map(e=>e.state),['pending','completed']);
+  const events=(await pg.query('select state from property_priority_events where plan_id=$1 order by id',[p.id])).rows;assert.deepEqual(events.map(e=>e.state),['pending','completed']);
  });
  await check('replacement decline preserves donor coverage and records an admin-visible failed plan',async()=>{
   const f=await make(),p=await plan(f),o=await promotion(p);const declined=await reply(o,'declined');assert.ok(declined.responded_at);const again=await reply(o,'declined');assert.equal(+new Date(again.responded_at),+new Date(declined.responded_at));
-  assert.equal((await pg.query("select count(*)::int n from phase3a_offer_events where offer_id=$1 and kind='declined'",[o.id])).rows[0].n,1);
+  assert.equal((await pg.query("select count(*)::int n from assignment_offer_events where offer_id=$1 and kind='declined'",[o.id])).rows[0].n,1);
   assert.equal((await plans(f.target.id))[0].reason,'replacement_declined');assert.ok((await members(f.job.id)).some(x=>x.cleanerId===f.cleaner.id&&x.role==='primary'));assert.equal((await members(f.target.id)).length,0);
   assert.ok(alerts.some(a=>a.jobId===f.target.id&&a.title.includes('stopped')));
  });
@@ -81,7 +81,7 @@ exports.verify=async function(ctx){
  await check('forged identity cannot cancel the plan and raw acceptance cannot bypass its coordinator',async()=>{
   const f=await make(),p=await plan(f),o=await promotion(p);
   for(const patch of [{cleanerId:uuid()},{jobId:uuid()},{version:o.version+1},{scheduleVersion:99},{role:'backup'}])await assert.rejects(()=>reply(o,'accepted',patch));
-  assert.equal((await plans(f.target.id))[0].state,'pending');await assert.rejects(()=>pg.query("update phase3a_assignment_offers set state='accepted' where id=$1",[o.id]));
+  assert.equal((await plans(f.target.id))[0].state,'pending');await assert.rejects(()=>pg.query("update assignment_offers set state='accepted' where id=$1",[o.id]));
   await reply(o);assert.equal((await plans(f.target.id))[0].state,'completed');
  });
  await check('started/completed donor work and main-property ties never yield a plan',async()=>{
@@ -99,17 +99,17 @@ exports.verify=async function(ctx){
  await check('V2 money and immutable removed-worker terms survive a successful move without payouts',async()=>{
   const f=await make({residential:true}),before=await row(schema.jobs,schema.jobs.id,f.job.id),old=(await members(f.job.id)).find(x=>x.cleanerId===f.cleaner.id),p=await plan(f);await reply(await promotion(p));
   const after=await row(schema.jobs,schema.jobs.id,f.job.id);assert.deepEqual(after.addonsSnapshot,before.addonsSnapshot);assert.equal(after.paymentIntentId,before.paymentIntentId);assert.equal(after.paymentStatus,before.paymentStatus);
-  const audit=(await pg.query("select assignment_terms from phase3a_offer_events where kind='membership_removed' and assignment_terms->>'cleaner_id'=$1",[f.cleaner.id])).rows;
+  const audit=(await pg.query("select assignment_terms from assignment_offer_events where kind='membership_removed' and assignment_terms->>'cleaner_id'=$1",[f.cleaner.id])).rows;
   assert.ok(audit.some(x=>JSON.stringify(x.assignment_terms.residential_pay_terms)===JSON.stringify(old.residentialPayTerms)));
   assert.equal((await db.select().from(schema.payouts).where(eq(schema.payouts.jobId,f.job.id))).length,0);assert.ok((await members(f.target.id))[0].residentialPayTerms);
  });
  await check('notice claims do not replay uncertain sends and independent email still runs',async()=>{
   const f=await make(),p=await plan(f);setFailures(true,false);const n=emails.length;await reply(await promotion(p));setFailures(false,false);assert.ok(emails.length>n);
-  assert.ok((await pg.query("select id from phase3a_priority_notices where plan_id=$1 and dispatch_state='failed'",[p.id])).rows.length);
+  assert.ok((await pg.query("select id from property_priority_notices where plan_id=$1 and dispatch_state='failed'",[p.id])).rows.length);
   const sent=channels.length;await priority.dispatchPriorityNotices();assert.equal(channels.length,sent);
-  await assert.rejects(()=>pg.query("update phase3a_priority_notices set dispatch_state='pending' where plan_id=$1 and dispatch_state='failed'",[p.id]));
-  await assert.rejects(()=>pg.query("update phase3a_priority_events set reason='rewrite' where plan_id=$1",[p.id]));
-  await assert.rejects(()=>pg.query("update phase3a_priority_plans set target_team='[]' where id=$1",[p.id]));
+  await assert.rejects(()=>pg.query("update property_priority_notices set dispatch_state='pending' where plan_id=$1 and dispatch_state='failed'",[p.id]));
+  await assert.rejects(()=>pg.query("update property_priority_events set reason='rewrite' where plan_id=$1",[p.id]));
+  await assert.rejects(()=>pg.query("update property_priority_plans set target_team='[]' where id=$1",[p.id]));
  });
  await check('multi-person teams retain full headcounts, Laundry Lead and hot-tub capability across both jobs',async()=>{
   const f=await make({donorSize:2,targetSize:2,hot:true,laundry:true});

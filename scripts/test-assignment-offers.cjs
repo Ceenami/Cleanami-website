@@ -19,18 +19,18 @@ exports.verify = async function(ctx) {
   const svc = require(path.join(root,'lib/services/assignment/offers.service.ts'));
   const engine = require(path.join(root,'lib/services/assignment/assignment-engine.service.ts'));
   const policy = require(path.join(root,'lib/services/assignment/offer-policy.ts'));
-  const sqlFile=fs.readFileSync(path.join(root,'db/supabase/migrations/0058_phase3a_assignment_offers.sql'),'utf8');
+  const sqlFile=require('./migration-sql.cjs').migrationSql('0058_phase3a_assignment_offers.sql');
   await test('M4 migration reapplies without changing job, pay, evidence or existing assignments', async()=>{
     const snapshot=async()=>JSON.stringify((await pg.query("select jsonb_build_object('jobs',(select jsonb_agg(to_jsonb(j)) from jobs j),'assignments',(select jsonb_agg(to_jsonb(x)) from jobs_to_cleaners x),'payouts',(select jsonb_agg(to_jsonb(p)) from payouts p),'evidence',(select jsonb_agg(to_jsonb(e)) from evidence_packets e)) as value")).rows);
     const before=await snapshot(); await pg.exec(sqlFile); await pg.exec(sqlFile); assert.equal(await snapshot(),before);
-    assert.equal((await pg.query('select count(*)::int n from phase3a_offer_jobs')).rows[0].n,0);
-    for(const table of ['phase3a_offer_jobs','phase3a_assignment_offers','phase3a_offer_events','phase3a_coverage_alerts']) {
+    assert.equal((await pg.query('select count(*)::int n from assignment_offer_jobs')).rows[0].n,0);
+    for(const table of ['assignment_offer_jobs','assignment_offers','assignment_offer_events','assignment_coverage_alerts']) {
       assert.equal((await pg.query(`select relrowsecurity from pg_class where oid='${table}'::regclass`)).rows[0].relrowsecurity,true);
       for(const role of ['anon','authenticated']) assert.equal((await pg.query(`select has_table_privilege('${role}','${table}','SELECT,INSERT,UPDATE,DELETE') allowed`)).rows[0].allowed,false);
     }
   });
   process.env.ASSIGNMENT_OFFERS_SCHEMA_READY='true'; process.env.ASSIGNMENT_OFFERS_ENROLLMENT='true';
-  const offers=async jid=>(await pg.query('select * from phase3a_assignment_offers where job_id=$1 order by version',[jid])).rows;
+  const offers=async jid=>(await pg.query('select * from assignment_offers where job_id=$1 order by version',[jid])).rows;
   const current=async jid=>(await offers(jid)).filter(o=>o.state!=='revoked');
   const reply=async(o,response='accepted',patch={})=>svc.respondToOffer({jobId:o.job_id,cleanerId:o.cleaner_id,offerId:o.id,version:o.version,scheduleVersion:o.schedule_version,role:o.role,response,...patch});
   let dayIndex=0;
@@ -71,7 +71,7 @@ exports.verify = async function(ctx) {
     const o=(await current(full.job.id))[0];
     for(const patch of [{cleanerId:uuid()},{version:o.version+100},{scheduleVersion:99},{role:o.role==='backup'?'primary':'backup'}]) await assert.rejects(()=>reply(o,'accepted',patch));
     await reply(o); await reply(o); await assert.rejects(()=>reply(o,'declined'));
-    assert.equal((await pg.query("select count(*)::int n from phase3a_offer_events where offer_id=$1 and kind='accepted'",[o.id])).rows[0].n,1);
+    assert.equal((await pg.query("select count(*)::int n from assignment_offer_events where offer_id=$1 and kind='accepted'",[o.id])).rows[0].n,1);
   });
   await test('M4 backup confirmation does not accept a working role; only all explicit acceptances yield complete coverage',async()=>{
     for(const o of await current(full.job.id)) if(o.state==='pending') await reply(o);
@@ -84,7 +84,7 @@ exports.verify = async function(ctx) {
     assert.equal((await svc.readOfferCoverage(full.job.id)).complete,false);
     await db.update(schema.cleaners).set({eligibleForAssignments:true}).where(eq(schema.cleaners.id,backups[0].cleaner_id));
     const second=(await seed()).property; const [job]=await db.insert(schema.jobs).values({propertyId:second.id,calendarEventUid:uuid(),status:'unassigned',checkInTime:full.job.checkInTime,expectedHours:'3'}).returning();
-    await assert.rejects(()=>pg.query("select phase3a_assert_candidate($1,$2,null,'primary')",[job.id,backups[0].cleaner_id]));
+    await assert.rejects(()=>pg.query("select assignment_assert_candidate($1,$2,null,'primary')",[job.id,backups[0].cleaner_id]));
   });
   await test('M4 reschedule revokes all old versions, preserves money/assignments and requires fresh responses',async()=>{
     const old=await current(full.job.id); const assignments=JSON.stringify(await db.select().from(schema.jobsToCleaners).where(eq(schema.jobsToCleaners.jobId,full.job.id)));
@@ -125,7 +125,7 @@ exports.verify = async function(ctx) {
     const proposed=await svc.offerPairedPromotion(f.job.id,f.cleaner.id,'synthetic-admin'); await reply(proposed);
     const after=await row(schema.jobs,schema.jobs.id,f.job.id); assert.deepEqual(after.addonsSnapshot,before.addonsSnapshot); assert.equal(after.paymentIntentId,before.paymentIntentId); assert.equal(after.paymentStatus,before.paymentStatus);
     const assignments=await db.select().from(schema.jobsToCleaners).where(eq(schema.jobsToCleaners.jobId,f.job.id)); assert.equal(assignments.length,1); assert.equal(assignments[0].frozenHourlyRateCents,1900); assert.ok(assignments[0].residentialPayTerms);
-    const audit=(await pg.query("select assignment_terms from phase3a_offer_events where kind='membership_removed' and assignment_terms->>'cleaner_id'=$1",[f.cleaner.id])).rows;
+    const audit=(await pg.query("select assignment_terms from assignment_offer_events where kind='membership_removed' and assignment_terms->>'cleaner_id'=$1",[f.cleaner.id])).rows;
     assert.ok(audit.some(a=>JSON.stringify(a.assignment_terms.residential_pay_terms)===JSON.stringify(original.residentialPayTerms)));
     assert.equal((await db.select().from(schema.payouts).where(eq(schema.payouts.jobId,f.job.id))).length,0);
   });
@@ -147,9 +147,9 @@ exports.verify = async function(ctx) {
   });
   await test('M4 event history and offer identity are immutable',async()=>{
     const o=(await current(full.job.id))[0];
-    await assert.rejects(()=>pg.query("update phase3a_assignment_offers set role='backup' where id=$1",[o.id]));
-    await assert.rejects(()=>pg.query("update phase3a_offer_events set actor_id='forged' where offer_id=$1",[o.id]));
-    await assert.rejects(()=>pg.query('delete from phase3a_offer_events where offer_id=$1',[o.id]));
+    await assert.rejects(()=>pg.query("update assignment_offers set role='backup' where id=$1",[o.id]));
+    await assert.rejects(()=>pg.query("update assignment_offer_events set actor_id='forged' where offer_id=$1",[o.id]));
+    await assert.rejects(()=>pg.query('delete from assignment_offer_events where offer_id=$1',[o.id]));
   });
   await test('M4 swap approval waits for working acceptance; revocation blocks the old offer and confirmation closes the linked swap',async()=>{
     for(const revoke of [true,false]) {

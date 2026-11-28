@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { evidencePackets, jobs, jobsToCleaners, phase2cAudit } from "@/db/schemas";
+import { evidencePackets, jobs, jobsToCleaners, auditEvents } from "@/db/schemas";
 import { readConditionReview } from "@/lib/booking/condition-review";
 import { readResidentialSnapshot } from "@/lib/pricing/residential-v2/contracts";
 import { isSkippedPaymentIntent } from "@/lib/billing/customer-billing";
@@ -25,7 +25,7 @@ export class ConditionReviewError extends Error {
 }
 type Writer = Parameters<Parameters<typeof db.transaction>[0]>[0];
 async function audits(writer: Writer | typeof db, id: string, kind: string) {
-  return writer.select().from(phase2cAudit).where(and(eq(phase2cAudit.subjectId, id), eq(phase2cAudit.kind, kind)));
+  return writer.select().from(auditEvents).where(and(eq(auditEvents.subjectId, id), eq(auditEvents.kind, kind)));
 }
 async function lockJob(tx: Writer, jobId: string) {
   const [job] = await tx.select().from(jobs).where(eq(jobs.id, jobId)).for("update");
@@ -39,7 +39,7 @@ export async function loadConditionReview(jobId: string) {
   if (!job) throw new ConditionReviewError("Job not found", 404);
   const condition = readConditionReview(job.addonsSnapshot);
   if (!condition) return null;
-  const history = await db.select().from(phase2cAudit).where(eq(phase2cAudit.subjectId, jobId));
+  const history = await db.select().from(auditEvents).where(eq(auditEvents.subjectId, jobId));
   const rejection = history.find(r => r.kind === REJECTION);
   const observations = history.filter(r => r.kind === OBSERVATION);
   const latest = observations.sort((a, b) => Number(b.payload.sequence) - Number(a.payload.sequence))[0];
@@ -61,16 +61,16 @@ async function noticeOnce(jobId: string, kind: string, actorId: string, send: ()
   const claim = await db.transaction(async tx => {
     await tx.select({ id: jobs.id }).from(jobs).where(eq(jobs.id, jobId)).for("update");
     if ((await audits(tx, jobId, kind)).length) return null;
-    const [row] = await tx.insert(phase2cAudit).values({ subjectId: jobId, kind, actorId, payload: { status: "unknown" } }).returning();
+    const [row] = await tx.insert(auditEvents).values({ subjectId: jobId, kind, actorId, payload: { status: "unknown" } }).returning();
     return row;
   });
   if (!claim) return;
   try {
     const outcome = await send();
-    await db.insert(phase2cAudit).values({ subjectId: jobId, kind: `${kind}_outcome`, actorId,
+    await db.insert(auditEvents).values({ subjectId: jobId, kind: `${kind}_outcome`, actorId,
       payload: { claimId: claim.id, status: outcome === 0 ? "skipped" : typeof outcome === "object" && outcome && "success" in outcome && !outcome.success ? "failed" : "dispatch_completed" } });
   } catch {
-    await db.insert(phase2cAudit).values({ subjectId: jobId, kind: `${kind}_outcome`, actorId, payload: { claimId: claim.id, status: "unknown" } });
+    await db.insert(auditEvents).values({ subjectId: jobId, kind: `${kind}_outcome`, actorId, payload: { claimId: claim.id, status: "unknown" } });
   }
 }
 
@@ -82,7 +82,7 @@ export async function actOnConditionReview(jobId: string, actorId: string, raw: 
     if (action.action === "reviewed") {
       if (existing || !["unassigned", "assigned"].includes(job.status ?? "")) throw new ConditionReviewError("Only an open booking can be marked reviewed");
       if (!(await audits(tx, jobId, "condition_reviewed")).length)
-        await tx.insert(phase2cAudit).values({ subjectId: jobId, kind: "condition_reviewed", actorId, payload: {} });
+        await tx.insert(auditEvents).values({ subjectId: jobId, kind: "condition_reviewed", actorId, payload: {} });
       return null;
     }
     if (existing) {
@@ -99,7 +99,7 @@ export async function actOnConditionReview(jobId: string, actorId: string, raw: 
     const assignments = await tx.select().from(jobsToCleaners).where(eq(jobsToCleaners.jobId, jobId));
     const decision = { reason: action.reason, paymentIntentId: job.paymentIntentId, assignments,
       cleanerIds: assignments.map(a => a.cleanerId), cleanerCompensation: "separate_review" as const };
-    await tx.insert(phase2cAudit).values({ subjectId: jobId, kind: REJECTION, actorId, payload: decision });
+    await tx.insert(auditEvents).values({ subjectId: jobId, kind: REJECTION, actorId, payload: decision });
     await tx.update(jobs).set({ status: "canceled", updatedAt: new Date() }).where(eq(jobs.id, jobId));
     await tx.delete(jobsToCleaners).where(eq(jobsToCleaners.jobId, jobId));
     // No payout changes: the snapshot and original assignments remain in audit.
@@ -155,7 +155,7 @@ export async function actOnConditionReview(jobId: string, actorId: string, raw: 
             const refund = observed.refunds.find(r => r.metadata?.condition_refund_attempt === previous.id);
             if (!refund || !["failed", "canceled"].includes(refund.status ?? "") || !action.retryRefund) return previous;
           }
-          const [next] = await tx.insert(phase2cAudit).values({ subjectId: jobId, kind: ATTEMPT, actorId,
+          const [next] = await tx.insert(auditEvents).values({ subjectId: jobId, kind: ATTEMPT, actorId,
             payload: { generation: previous ? attemptSchema.parse(previous.payload).generation + 1 : 1,
               amountCents: observed.remainingCents, captured: observed.intent.status === "succeeded" } }).returning();
           return next;
@@ -196,7 +196,7 @@ export async function actOnConditionReview(jobId: string, actorId: string, raw: 
     }
     if (status === "refunded" || status === "no_charge")
       await tx.update(jobs).set({ paymentStatus: status === "refunded" ? "refunded" : null, updatedAt: new Date() }).where(eq(jobs.id, jobId));
-    await tx.insert(phase2cAudit).values({ subjectId: jobId, kind: OBSERVATION, actorId,
+    await tx.insert(auditEvents).values({ subjectId: jobId, kind: OBSERVATION, actorId,
       payload: { ...financial, status, sequence: observations.length + 1, customerPenaltyCents: 0 } });
   });
   if (status === "refunded" || status === "no_charge")

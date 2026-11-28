@@ -153,7 +153,7 @@ export async function loadAdminSmsStatus() {
   if (!settings.schemaReady) return { configuration, carrierBlocked: false, items: [] };
   const [pref] = settings.recipient && settings.senderKey ? rows<Preference>(await db.execute(sql`select * from admin_sms_preferences where recipient=${settings.recipient} and sender_key=${settings.senderKey}`)) : [];
   const items = rows(await db.execute(sql`select i.identity,i.category,i.job_id,i.state,i.last_error,i.created_at,i.provider_sid,s.status delivery_status,s.error_code
-    from admin_sms_intents i left join phase3a_message_status s on s.message_sid=i.provider_sid
+    from admin_sms_intents i left join message_delivery_statuses s on s.message_sid=i.provider_sid
     order by i.created_at desc,i.identity limit 100`));
   return { configuration, carrierBlocked: !!pref?.carrier_blocked, items };
 }
