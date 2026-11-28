@@ -11,17 +11,41 @@ import {
 import { createClient } from "@/lib/supabase/server";
 import { getAppBaseUrl } from "@/lib/app-url";
 import { db } from "@/db";
-import { users } from "@/db/schemas";
 import { formatError } from "@/lib/utils";
-import { resolvePostAuthPath } from "@/lib/auth-redirects";
+import { resolveAuthCallbackDestination } from "@/lib/auth-redirects";
+import { resolveRoleFromDatabase } from "@/lib/auth/server-roles";
 import { AuthService } from "@/lib/services/auth/auth.service";
 import { AuthUserForm } from "@/lib/types/auth";
-import { eq } from "drizzle-orm";
 
-function redirectForRole(role: string | undefined) {
-  const destination = resolvePostAuthPath(role);
-  revalidatePath(destination);
+function redirectForRole(role: string | undefined, requestedNext: string | null = null) {
+  const destination = resolveAuthCallbackDestination(role, requestedNext);
+  revalidatePath(destination.split(/[?#]/, 1)[0]);
   return redirect(destination);
+}
+
+/** Log bounded diagnostic fields only: DB errors may contain SQL and credentials. */
+function portalLookupFailure(error: unknown): { errorCode: string; reason: string } {
+  const transportCodes = new Set([
+    "ERR_INVALID_URL", "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ECONNRESET",
+    "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "CONNECT_TIMEOUT",
+    "CONNECTION_CLOSED", "CONNECTION_ENDED", "CONNECTION_DESTROYED",
+    "ERR_TLS_CERT_ALTNAME_INVALID", "CERT_HAS_EXPIRED", "DEPTH_ZERO_SELF_SIGNED_CERT",
+    "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  ]);
+  let current = error;
+  let errorCode = "UNKNOWN";
+  let reason = "database_lookup_failed";
+  for (let depth = 0; depth < 4 && current && typeof current === "object"; depth++) {
+    const entry = current as { code?: unknown; message?: unknown; cause?: unknown };
+    if (errorCode === "UNKNOWN" && typeof entry.code === "string" &&
+        (/^[0-9A-Z]{5}$/.test(entry.code) || transportCodes.has(entry.code))) errorCode = entry.code;
+    if (typeof entry.message === "string") {
+      if (/tenant or user not found/i.test(entry.message)) reason = "pooler_tenant_not_found";
+      else if (/password authentication failed|invalid password|sasl.*signature/i.test(entry.message)) reason = "database_credentials_rejected";
+    }
+    current = entry.cause;
+  }
+  return { errorCode, reason };
 }
 
 export async function signOut() {
@@ -217,17 +241,23 @@ export async function signInUser(
     };
   }
 
-  let userRole = result.data?.user_metadata?.role as string | undefined;
-
-  if (result.data?.id) {
-    const dbUser = await db.query.users.findFirst({
-      where: eq(users.supabaseUserId, result.data.id),
-      columns: { role: true },
+  let userRole: string | undefined;
+  let lookupFailure: ReturnType<typeof portalLookupFailure> | undefined;
+  try {
+    userRole = result.data?.id ? await resolveRoleFromDatabase(result.data.id, result.data.email) : undefined;
+  } catch (error) { lookupFailure = portalLookupFailure(error); }
+  if (!userRole) {
+    const databaseConfigured = Boolean(process.env.DATABASE_URL?.trim());
+    console.warn("[auth] Portal profile unavailable", {
+      databaseConfigured,
+      reason: lookupFailure?.reason ?? (databaseConfigured ? "profile_not_found" : "database_unconfigured"),
+      errorCode: lookupFailure?.errorCode ?? null,
     });
-    if (dbUser?.role) {
-      userRole = dbUser.role;
-    }
+    return {
+      success: false, data: { email: validatedFields.email },
+      error: { message: "Signed in, but your portal profile could not be loaded. Try again or contact CleanNami." },
+    };
   }
-
-  return redirectForRole(userRole || "user");
+  const requestedNext = formData.get("next");
+  return redirectForRole(userRole, typeof requestedNext === "string" ? requestedNext : null);
 }

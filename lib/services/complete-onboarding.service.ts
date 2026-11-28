@@ -1,4 +1,5 @@
 import "server-only";
+import { recordRentalFunding } from "./payment/rental-credit";
 
 import { getDbOrNull } from "@/db";
 import { createAdminClient } from "@/lib/supabase/server";
@@ -9,7 +10,7 @@ import {
   checklistFiles,
   jobs,
 } from "@/db/schema";
-import { SignupFormData, signupFormSchema } from "@/lib/validations/bookng-modal";
+import { SignupFormData, signupFormSchema, paidSignupFormSchema, prepaidSignupFormSchema } from "@/lib/validations/bookng-modal";
 import { ICalService } from "@/lib/services/iCal/ical.service";
 import { eq } from "drizzle-orm";
 import { getStripe } from "@/lib/stripe/get-stripe";
@@ -25,6 +26,12 @@ import {
 } from "@/lib/constants/checklist-files";
 import { applyFirstCleanDiscount } from "@/lib/pricing/first-clean-discount";
 import { recordPromoRedemptionByCode } from "@/lib/services/promo-code.service";
+import { recordSubscriptionMinimum } from "./subscription-minimum.service";
+import { recordSubscriptionTerm } from "./subscription-term.service";
+import { THIRTY_DAY_MINIMUM, thirtyDayMinimumEndDate } from "@/lib/subscriptions/minimum";
+import { verifySettledPayment } from "./payment/verify-settled-payment";
+import { loadPaidRentalCheckout } from "./rental-checkout.service";
+import { PURCHASE_DATE_START, purchaseTermDates } from "@/lib/subscriptions/purchase-start";
 
 const pricingService = new PricingService();
 
@@ -143,9 +150,15 @@ export async function completeOnboardingForPayment(
       };
     }
 
-    const validatedData = signupFormSchema.parse(formData);
-
     const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
+    const checkout = await loadPaidRentalCheckout(paymentIntent, formData);
+    const purchaseDateStart = checkout?.terms.subscriptionStartPolicy === PURCHASE_DATE_START;
+    if (checkout?.terms.subscriptionStartPolicy && !purchaseDateStart)
+      throw Error("Unsupported accepted subscription start policy; preserve payment for review");
+    const validatedData = (purchaseDateStart ? prepaidSignupFormSchema : checkout ? paidSignupFormSchema : signupFormSchema).parse(checkout ? {
+      ...formData, ...checkout.terms.form,
+      firstCleanDate: checkout.terms.form.firstCleanDate ? new Date(checkout.terms.form.firstCleanDate as string) : undefined,
+    } : formData);
     const stripeCustomerId =
       typeof paymentIntent.customer === "string" ? paymentIntent.customer : null;
 
@@ -155,6 +168,16 @@ export async function completeOnboardingForPayment(
         error:
           "Payment has not completed successfully. Customer portal access cannot be granted.",
       };
+    }
+    let purchaseDates: ReturnType<typeof purchaseTermDates> | undefined;
+    let fundingPayment = paymentIntent;
+    if (purchaseDateStart) {
+      const charge = typeof paymentIntent.latest_charge === "string"
+        ? await stripe.charges.retrieve(paymentIntent.latest_charge) : paymentIntent.latest_charge;
+      if (!charge || charge.payment_intent !== paymentIntent.id || !charge.paid || !charge.captured)
+        throw Error("Verified successful purchase time is required; preserve payment for review");
+      purchaseDates = purchaseTermDates(charge.created, Number(checkout!.terms.form.subscriptionMonths));
+      fundingPayment = { ...paymentIntent, latest_charge: charge };
     }
 
     if (!stripeCustomerId) {
@@ -211,7 +234,18 @@ export async function completeOnboardingForPayment(
       };
     }
 
-    const expectedPrice = await pricingService.calculatePrice(
+    // A succeeded intent can already be partially/fully refunded or awaiting
+    // a refund. Do not turn that payment into a new prepaid subscription.
+    try {
+      await verifySettledPayment(stripe, paymentIntent);
+    } catch {
+      return {
+        success: false,
+        error: "This payment needs review or has entered refund processing. Contact CleanNami before paying again.",
+      };
+    }
+
+    const expectedPrice = checkout?.terms.price ?? await pricingService.calculatePrice(
       normalizeSignupFormDataForPricing(validatedData)
     );
     const expectedAmountInCents = Math.round(expectedPrice.totalPerClean * 100);
@@ -243,7 +277,7 @@ export async function completeOnboardingForPayment(
       metadataCents("promo_discount_cents"),
       expectedAfterFirstClean
     );
-    const expectedChargeCents = expectedAfterFirstClean - promoDiscountCents;
+    const expectedChargeCents = checkout?.providerParams.amount ?? (expectedAfterFirstClean - promoDiscountCents);
 
     if (paymentIntent.amount !== expectedChargeCents) {
       return {
@@ -367,9 +401,16 @@ export async function completeOnboardingForPayment(
         .values(propertyValues as typeof properties.$inferInsert)
         .returning();
 
-      const startDate = new Date(firstCleanDate);
+      const startDate = purchaseDates ? new Date(`${purchaseDates.startDate}T12:00:00Z`) : new Date(firstCleanDate!);
       const endDate = new Date(startDate);
       endDate.setMonth(endDate.getMonth() + subscriptionMonths);
+      const issuedStartDay = purchaseDates?.startDate ?? firstCleanDate!.toISOString().split("T")[0];
+      let issuedEndDay = purchaseDates?.endDate ?? endDate.toISOString().split("T")[0];
+      if (paymentIntent.metadata?.subscription_minimum_policy === THIRTY_DAY_MINIMUM) {
+        // A short February term must not end before its disclosed minimum.
+        const minimumEndDay = thirtyDayMinimumEndDate(issuedStartDay);
+        if (issuedEndDay < minimumEndDay) issuedEndDay = minimumEndDay;
+      }
 
       const [subscription] = await tx
         .insert(subscriptions)
@@ -381,11 +422,14 @@ export async function completeOnboardingForPayment(
           firstCleanPaymentId: paymentIntentId,
           isFirstCleanPrepaid: true,
           status: "active",
-          startDate: firstCleanDate.toISOString().split("T")[0],
-          endDate: endDate.toISOString().split("T")[0],
+          startDate: issuedStartDay,
+          endDate: issuedEndDay,
         })
         .returning();
 
+      await recordSubscriptionMinimum(tx, subscription, paymentIntent.metadata?.subscription_minimum_policy);
+      await recordSubscriptionTerm(tx, subscription, paymentIntent.metadata?.subscription_term_end_policy);
+      await recordRentalFunding(tx, subscription, fundingPayment, checkout?.terms);
       return { customer, property, subscription };
     });
 
@@ -489,7 +533,7 @@ export async function completeOnboardingForPayment(
           ],
         });
 
-        if (firstJob) {
+        if (firstJob && !paymentIntent.metadata?.rental_finance_policy) {
           await db
             .update(jobs)
             .set({
@@ -521,7 +565,8 @@ export async function completeOnboardingForPayment(
         to: email,
         name,
         propertyAddress: result.property.address,
-        firstCleanDate: firstCleanDate.toDateString(),
+        ...(purchaseDates ? { subscriptionTerm: { startDate: purchaseDates.startDate, endDate: result.subscription.endDate } }
+          : { firstCleanDate: firstCleanDate!.toDateString() }),
         amount: `$${(paymentIntent.amount / 100).toFixed(2)}`,
       });
     } catch (emailError) {
