@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "@/db";
-import { jobs, jobsToCleaners, phase2cAudit } from "@/db/schemas";
+import { jobs, jobsToCleaners, auditEvents } from "@/db/schemas";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { isChecklistSnapshot } from "@/lib/cleaner/checklist-snapshot";
 import {
@@ -63,16 +63,16 @@ export async function recordEvidenceUploadStatus(
       throw new Error("Capture must belong to this visit");
     const [existing] = await tx
       .select()
-      .from(phase2cAudit)
+      .from(auditEvents)
       .where(
         and(
-          eq(phase2cAudit.subjectId, jobId),
-          eq(phase2cAudit.actorId, cleanerId),
-          eq(phase2cAudit.kind, "evidence_upload_state"),
-          sql`${phase2cAudit.payload}->>'uploadId' = ${report.uploadId}`,
+          eq(auditEvents.subjectId, jobId),
+          eq(auditEvents.actorId, cleanerId),
+          eq(auditEvents.kind, "evidence_upload_state"),
+          sql`${auditEvents.payload}->>'uploadId' = ${report.uploadId}`,
         ),
       )
-      .orderBy(desc(sql`(${phase2cAudit.payload}->>'revision')::bigint`))
+      .orderBy(desc(sql`(${auditEvents.payload}->>'revision')::bigint`))
       .limit(1);
     if (existing) {
       const previous = uploadStatusSchema.parse(existing.payload);
@@ -83,7 +83,7 @@ export async function recordEvidenceUploadStatus(
         throw new Error("Upload identity belongs to another capture");
       if (previous.revision >= report.revision) return;
     }
-    await tx.insert(phase2cAudit).values({
+    await tx.insert(auditEvents).values({
       subjectId: jobId,
       actorId: cleanerId,
       kind: "evidence_upload_state",

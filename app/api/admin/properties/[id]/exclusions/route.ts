@@ -4,7 +4,7 @@ import { db } from "@/db";
 import {
   propertyExclusions,
   propertyCleaners,
-  phase2cAudit,
+  auditEvents,
 } from "@/db/schemas";
 import { and, eq, sql } from "drizzle-orm";
 import { getAdminAuth } from "@/lib/admin-auth";
@@ -81,7 +81,7 @@ export async function POST(
               eq(propertyExclusions.cleanerId, body.cleanerId),
             ),
           );
-      await tx.insert(phase2cAudit).values({
+      await tx.insert(auditEvents).values({
         subjectId: id,
         kind: "property_exclusion",
         actorId: auth.actorId!,

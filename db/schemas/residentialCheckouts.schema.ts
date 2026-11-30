@@ -9,7 +9,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { ResidentialV2Terms } from "@/lib/pricing/residential";
 export const residentialCheckoutAttempts = pgTable(
-  "phase2c_residential_checkout_attempts",
+  "residential_checkout_attempts",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     slotKey: text("slot_key").notNull(),

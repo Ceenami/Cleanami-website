@@ -353,7 +353,7 @@ async function run() {
   });
   // Phase2C records skipped assignment runs in its audit tables; the isolated
   // zero-database adapter is specific to the earlier main-only assignment path.
-  if(tree===root && !fs.existsSync(path.join(tree,"db/schemas/phase2c.schema.ts"))) await test("automatic assignment skips manual staffing before database access",async()=>{
+  if(tree===root && !fs.existsSync(path.join(tree,"db/schemas/operations.schema.ts"))) await test("automatic assignment skips manual staffing before database access",async()=>{
     const file="lib/services/assignment/assignment-engine.service.ts";
     const module=load(file,{...emptyImports(file)});
     for(const addonsSnapshot of [{requiresManualStaffing:true},{teamSize:null}]) {

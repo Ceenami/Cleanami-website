@@ -428,7 +428,7 @@ export async function triggerUrgentReplacement(
     // Reserve the slot while awaiting fresh working acceptance. Never silently promote standby.
     await db.transaction(async tx => {
       await tx.select({ id: jobs.id }).from(jobs).where(eq(jobs.id, jobId)).for("update");
-      await tx.execute(sql`update phase3a_assignment_offers set state='revoked',revoked_at=now(),reason='replacement_requested' where job_id=${jobId}::uuid and cleaner_id=${primaryCleanerId}::uuid and role in ('primary','laundry_lead') and state in ('pending','accepted')`);
+      await tx.execute(sql`update assignment_offers set state='revoked',revoked_at=now(),reason='replacement_requested' where job_id=${jobId}::uuid and cleaner_id=${primaryCleanerId}::uuid and role in ('primary','laundry_lead') and state in ('pending','accepted')`);
     });
     if (options?.recordPenalty !== false) await recordCallOut(primaryCleanerId, jobId);
     let notifiedCount = 0;

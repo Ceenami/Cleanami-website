@@ -305,7 +305,7 @@ export async function assignJob(job: {
       audit.reasons.push("reliability_below_80");
     if (audit.reasons.length) continue;
     if (offerEnrollmentEnabled()) {
-      try { await db.execute(sql`select phase3a_assert_candidate(${job.id}::uuid,${c.cleanerId}::uuid,null::uuid,'primary')`); }
+      try { await db.execute(sql`select assignment_assert_candidate(${job.id}::uuid,${c.cleanerId}::uuid,null::uuid,'primary')`); }
       catch { audit.reasons.push("offer_eligibility_or_standby_conflict"); continue; }
     }
     if (

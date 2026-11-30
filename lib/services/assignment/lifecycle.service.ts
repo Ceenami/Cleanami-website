@@ -16,7 +16,7 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const HOUR = 3_600_000;
 
 async function enqueue(tx: Tx, offerId: string, kind: string, now: Date, details = {}, reconfirmationId: string | null = null) {
-  await tx.execute(sql`insert into phase3a_lifecycle_actions(offer_id,kind,occurred_at,details,reconfirmation_id)
+  await tx.execute(sql`insert into assignment_lifecycle_actions(offer_id,kind,occurred_at,details,reconfirmation_id)
     values(${offerId}::uuid,${kind},${now.toISOString()}::timestamptz,${JSON.stringify(details)}::jsonb,${reconfirmationId}::uuid)
     on conflict(offer_id,kind) do nothing`);
 }
@@ -28,15 +28,15 @@ async function processJob(jobId: string, now: Date) {
     if (!job?.checkInTime || !["assigned", "unassigned"].includes(job.status ?? "")) return false;
     if (queryRows(await tx.execute(sql`select id from evidence_packets where job_id=${jobId}::uuid and gps_check_in_timestamp is not null`)).length) return false;
     await tx.execute(sql`select set_config('cleannami.assignment_actor','assignment-lifecycle-worker',true)`);
-    const completePolicy = assignmentExceptionsReady() && queryRows(await tx.execute(sql`select job_id from phase3a_offer_jobs where job_id=${jobId}::uuid and automation_policy=${ASSIGNMENT_AUTOMATION_POLICY}`)).length > 0;
+    const completePolicy = assignmentExceptionsReady() && queryRows(await tx.execute(sql`select job_id from assignment_offer_jobs where job_id=${jobId}::uuid and automation_policy=${ASSIGNMENT_AUTOMATION_POLICY}`)).length > 0;
     const pending = queryRows<AssignmentOffer>(await tx.execute(sql`
-      select o.* from phase3a_assignment_offers o join phase3a_offer_jobs j on j.job_id=o.job_id and j.schedule_version=o.schedule_version
+      select o.* from assignment_offers o join assignment_offer_jobs j on j.job_id=o.job_id and j.schedule_version=o.schedule_version
       join jobs_to_cleaners x on x.job_id=o.job_id and x.cleaner_id=o.cleaner_id and (x.role::text=o.role or (o.replaces_cleaner_id is not null and x.role::text='backup'))
       where o.job_id=${jobId}::uuid and j.lifecycle_enabled and o.state='pending' and o.response_due_at is not null order by o.version`));
     let expired = false;
     for (const offer of pending) {
       if (+new Date(offer.response_due_at!) <= +now) {
-        await tx.execute(sql`update phase3a_assignment_offers set state='revoked',revoked_at=${now.toISOString()}::timestamptz,reason='response_deadline_expired' where id=${offer.id}::uuid and state='pending'`);
+        await tx.execute(sql`update assignment_offers set state='revoked',revoked_at=${now.toISOString()}::timestamptz,reason='response_deadline_expired' where id=${offer.id}::uuid and state='pending'`);
         let promotionOfferId: string | null = null;
         try {
           if (+job.checkInTime <= +now || offer.role === "backup" || offer.replaces_cleaner_id) throw new OfferConflict("No automatic promotion for expired standby/proposal or past start");
@@ -60,7 +60,7 @@ async function processJob(jobId: string, now: Date) {
 
     // Re-read after promotion intents: revoked standby offers must not receive reconfirmation.
     const accepted = queryRows<AssignmentOffer>(await tx.execute(sql`
-      select o.* from phase3a_assignment_offers o join phase3a_offer_jobs j on j.job_id=o.job_id and j.schedule_version=o.schedule_version
+      select o.* from assignment_offers o join assignment_offer_jobs j on j.job_id=o.job_id and j.schedule_version=o.schedule_version
       join jobs_to_cleaners x on x.job_id=o.job_id and x.cleaner_id=o.cleaner_id and x.role::text=o.role
       where o.job_id=${jobId}::uuid and j.lifecycle_enabled and o.state='accepted' order by o.version`));
     const requestDue = +job.checkInTime - 24 * HOUR;
@@ -77,18 +77,18 @@ async function processJob(jobId: string, now: Date) {
         // Fresh acceptance already confirms this exact role/schedule inside T-24.
         // Reuse response audit and skip obsolete request/reminder/escalation.
         const acceptedAt = new Date(offer.responded_at);
-        await tx.execute(sql`insert into phase3a_reconfirmations(offer_id,schedule_version,planned_start,requested_at,reminder_at,escalate_at)
+        await tx.execute(sql`insert into assignment_reconfirmations(offer_id,schedule_version,planned_start,requested_at,reminder_at,escalate_at)
           values(${offer.id}::uuid,${offer.schedule_version},${job.checkInTime.toISOString()}::timestamptz,${acceptedAt.toISOString()}::timestamptz,${new Date(+acceptedAt + 2 * HOUR).toISOString()}::timestamptz,${new Date(escalationDue).toISOString()}::timestamptz) on conflict(offer_id) do nothing`);
-        await tx.execute(sql`update phase3a_reconfirmations set state='confirmed',responded_at=${acceptedAt.toISOString()}::timestamptz where offer_id=${offer.id}::uuid and state='pending'`);
+        await tx.execute(sql`update assignment_reconfirmations set state='confirmed',responded_at=${acceptedAt.toISOString()}::timestamptz where offer_id=${offer.id}::uuid and state='pending'`);
         continue;
       }
-      await tx.execute(sql`insert into phase3a_reconfirmations(offer_id,schedule_version,planned_start,requested_at,reminder_at,escalate_at)
+      await tx.execute(sql`insert into assignment_reconfirmations(offer_id,schedule_version,planned_start,requested_at,reminder_at,escalate_at)
         values(${offer.id}::uuid,${offer.schedule_version},${job.checkInTime.toISOString()}::timestamptz,${now.toISOString()}::timestamptz,${new Date(+now + 2 * HOUR).toISOString()}::timestamptz,${new Date(escalationDue).toISOString()}::timestamptz)
         on conflict(offer_id) do nothing`);
-      const [reconfirmation] = queryRows<Reconfirmation>(await tx.execute(sql`select * from phase3a_reconfirmations where offer_id=${offer.id}::uuid`));
+      const [reconfirmation] = queryRows<Reconfirmation>(await tx.execute(sql`select * from assignment_reconfirmations where offer_id=${offer.id}::uuid`));
       if (reconfirmation.state !== "pending") continue;
       if (+now >= escalationDue) {
-        await tx.execute(sql`update phase3a_lifecycle_actions set dispatch_state='skipped' where reconfirmation_id=${reconfirmation.id}::uuid and kind in ('reconfirmation_request','reconfirmation_reminder') and dispatch_state='pending'`);
+        await tx.execute(sql`update assignment_lifecycle_actions set dispatch_state='skipped' where reconfirmation_id=${reconfirmation.id}::uuid and kind in ('reconfirmation_request','reconfirmation_reminder') and dispatch_state='pending'`);
         await enqueue(tx, offer.id, "reconfirmation_escalation", now, {}, reconfirmation.id);
       } else if (+now >= +new Date(reconfirmation.reminder_at)) {
         await enqueue(tx, offer.id, "reconfirmation_reminder", now, {}, reconfirmation.id);
@@ -108,21 +108,21 @@ export async function processAssignmentLifecycle(now?: Date) {
   if (!lifecycleSchemaReady()) return summary;
   now ??= new Date(queryRows<{ now: string }>(await db.execute(sql`select clock_timestamp() as now`))[0].now);
   const due = queryRows<{ job_id: string }>(await db.execute(sql`
-    select distinct o.job_id from phase3a_assignment_offers o
-    join phase3a_offer_jobs j on j.job_id=o.job_id and j.lifecycle_enabled and j.schedule_version=o.schedule_version
+    select distinct o.job_id from assignment_offers o
+    join assignment_offer_jobs j on j.job_id=o.job_id and j.lifecycle_enabled and j.schedule_version=o.schedule_version
     join jobs job on job.id=o.job_id
-    left join phase3a_reconfirmations r on r.offer_id=o.id
+    left join assignment_reconfirmations r on r.offer_id=o.id
     where job.status::text in ('assigned','unassigned') and job.check_in_time is not null
     and not exists(select 1 from evidence_packets e where e.job_id=job.id and e.gps_check_in_timestamp is not null) and (
       (o.state='pending' and (o.response_due_at<=${now.toISOString()}::timestamptz or
-        (o.response_reminder_at<=${now.toISOString()}::timestamptz and not exists(select 1 from phase3a_lifecycle_actions a where a.offer_id=o.id and a.kind='initial_reminder')))) or
+        (o.response_reminder_at<=${now.toISOString()}::timestamptz and not exists(select 1 from assignment_lifecycle_actions a where a.offer_id=o.id and a.kind='initial_reminder')))) or
       (o.state='accepted' and job.check_in_time>${now.toISOString()}::timestamptz and o.role in ('primary','laundry_lead') and job.check_in_time<=${new Date(+now + HOUR).toISOString()}::timestamptz and
-        not exists(select 1 from phase3a_lifecycle_actions a where a.offer_id=o.id and a.kind='eta_prompt')) or
+        not exists(select 1 from assignment_lifecycle_actions a where a.offer_id=o.id and a.kind='eta_prompt')) or
       (o.state='accepted' and job.check_in_time>${now.toISOString()}::timestamptz and job.check_in_time<=${new Date(+now + 24 * HOUR).toISOString()}::timestamptz and
-        not exists(select 1 from phase3a_lifecycle_actions a where a.offer_id=o.id and a.kind='reconfirmation_policy_review') and
+        not exists(select 1 from assignment_lifecycle_actions a where a.offer_id=o.id and a.kind='reconfirmation_policy_review') and
         (r.id is null or (r.state='pending' and (
-          (r.escalate_at<=${now.toISOString()}::timestamptz and not exists(select 1 from phase3a_lifecycle_actions a where a.offer_id=o.id and a.kind='reconfirmation_escalation')) or
-          (r.reminder_at<=${now.toISOString()}::timestamptz and r.escalate_at>${now.toISOString()}::timestamptz and not exists(select 1 from phase3a_lifecycle_actions a where a.offer_id=o.id and a.kind='reconfirmation_reminder')))))))
+          (r.escalate_at<=${now.toISOString()}::timestamptz and not exists(select 1 from assignment_lifecycle_actions a where a.offer_id=o.id and a.kind='reconfirmation_escalation')) or
+          (r.reminder_at<=${now.toISOString()}::timestamptz and r.escalate_at>${now.toISOString()}::timestamptz and not exists(select 1 from assignment_lifecycle_actions a where a.offer_id=o.id and a.kind='reconfirmation_reminder')))))))
     order by o.job_id limit 100`));
   for (const { job_id: jobId } of due) {
     summary.scanned++;
@@ -153,8 +153,8 @@ export async function respondToReconfirmation(input: {
     const [job] = await tx.select().from(jobs).where(eq(jobs.id, input.jobId)).for("update");
     if (!job || !["assigned", "unassigned"].includes(job.status ?? "")) throw new OfferConflict("Job is no longer open for reconfirmation");
     const [record] = queryRows<Reconfirmation>(await tx.execute(sql`
-      select r.* from phase3a_reconfirmations r join phase3a_assignment_offers o on o.id=r.offer_id
-      join phase3a_offer_jobs j on j.job_id=o.job_id and j.schedule_version=o.schedule_version and j.lifecycle_enabled
+      select r.* from assignment_reconfirmations r join assignment_offers o on o.id=r.offer_id
+      join assignment_offer_jobs j on j.job_id=o.job_id and j.schedule_version=o.schedule_version and j.lifecycle_enabled
       join jobs_to_cleaners x on x.job_id=o.job_id and x.cleaner_id=o.cleaner_id and x.role::text=o.role
       where r.id=${input.reconfirmationId}::uuid and o.id=${input.offerId}::uuid and o.job_id=${input.jobId}::uuid and o.cleaner_id=${input.cleanerId}::uuid
       and o.version=${input.version} and o.role=${input.role} and r.schedule_version=${input.scheduleVersion} and o.state='accepted' for update of r`));
@@ -163,7 +163,7 @@ export async function respondToReconfirmation(input: {
     if (record.state !== "pending") throw new OfferConflict("A reconfirmation response is already recorded");
     if (queryRows(await tx.execute(sql`select id from evidence_packets where job_id=${input.jobId}::uuid and gps_check_in_timestamp is not null`)).length) throw new OfferConflict("This job has already started");
     await tx.execute(sql`select set_config('cleannami.assignment_actor',${input.cleanerId},true)`);
-    return queryRows<Reconfirmation>(await tx.execute(sql`update phase3a_reconfirmations set state=${input.response},responded_at=clock_timestamp() where id=${record.id}::uuid returning *`))[0];
+    return queryRows<Reconfirmation>(await tx.execute(sql`update assignment_reconfirmations set state=${input.response},responded_at=clock_timestamp() where id=${record.id}::uuid returning *`))[0];
   });
 }
 
@@ -172,9 +172,9 @@ async function deliveryContext(action: LifecycleAction): Promise<DeliveryContext
   return queryRows<DeliveryContext>(await db.execute(sql`
     select o.*,job.status::text as job_status,job.check_in_time as start,x.role::text as current_role,
       r.state as reconfirmation_state,r.reminder_at,r.escalate_at
-    from phase3a_assignment_offers o join phase3a_offer_jobs j on j.job_id=o.job_id and j.schedule_version=o.schedule_version and j.lifecycle_enabled
+    from assignment_offers o join assignment_offer_jobs j on j.job_id=o.job_id and j.schedule_version=o.schedule_version and j.lifecycle_enabled
     join jobs job on job.id=o.job_id left join jobs_to_cleaners x on x.job_id=o.job_id and x.cleaner_id=o.cleaner_id
-    left join phase3a_reconfirmations r on r.offer_id=o.id and (${action.reconfirmation_id}::uuid is null or r.id=${action.reconfirmation_id}::uuid)
+    left join assignment_reconfirmations r on r.offer_id=o.id and (${action.reconfirmation_id}::uuid is null or r.id=${action.reconfirmation_id}::uuid)
     where o.id=${action.offer_id}::uuid and not exists(select 1 from evidence_packets e where e.job_id=job.id and e.gps_check_in_timestamp is not null)`))[0];
 }
 
@@ -201,13 +201,13 @@ export async function dispatchLifecycleActions(now?: Date) {
   if (!lifecycleSchemaReady()) return;
   now ??= new Date(queryRows<{ now: string }>(await db.execute(sql`select clock_timestamp() as now`))[0].now);
   const claimed = queryRows<LifecycleAction>(await db.execute(sql`
-    update phase3a_lifecycle_actions set dispatch_state='claimed',claimed_at=${now.toISOString()}::timestamptz
-    where id in (select id from phase3a_lifecycle_actions where dispatch_state='pending' and occurred_at<=${now.toISOString()}::timestamptz order by occurred_at,id limit 100 for update skip locked)
+    update assignment_lifecycle_actions set dispatch_state='claimed',claimed_at=${now.toISOString()}::timestamptz
+    where id in (select id from assignment_lifecycle_actions where dispatch_state='pending' and occurred_at<=${now.toISOString()}::timestamptz order by occurred_at,id limit 100 for update skip locked)
     and dispatch_state='pending' returning *`));
   for (const action of claimed) {
     const context = await deliveryContext(action);
     if (!deliverable(action, context, now)) {
-      await db.execute(sql`update phase3a_lifecycle_actions set dispatch_state='skipped' where id=${action.id}::uuid`);
+      await db.execute(sql`update assignment_lifecycle_actions set dispatch_state='skipped' where id=${action.id}::uuid`);
       continue;
     }
     const cleanerMessage = ["initial_reminder", "reconfirmation_request", "reconfirmation_reminder", "eta_prompt"].includes(action.kind);
@@ -236,6 +236,6 @@ export async function dispatchLifecycleActions(now?: Date) {
         if (!(await notifyAdmins({ type: "assignment", title: adminTitle, message, jobId: context.job_id, url: `/admin/job-oversight/${context.job_id}`, email: true, eventIdentity: `assignment-lifecycle:${action.id}` }))) failed = true;
       } catch { failed = true; }
     }
-    await db.execute(sql`update phase3a_lifecycle_actions set dispatch_state=${failed ? "failed" : "sent"} where id=${action.id}::uuid and dispatch_state='claimed'`);
+    await db.execute(sql`update assignment_lifecycle_actions set dispatch_state=${failed ? "failed" : "sent"} where id=${action.id}::uuid and dispatch_state='claimed'`);
   }
 }

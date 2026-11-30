@@ -8,7 +8,7 @@ import {
   evidencePackets,
   properties,
   propertyChecklistState,
-  phase2cAudit,
+  auditEvents,
 } from "@/db/schemas";
 import { eq, sql } from "drizzle-orm";
 import { getAdminAuth } from "@/lib/admin-auth";
@@ -93,7 +93,7 @@ export async function POST(
       // room minimums, money, schedule and immutable contract rows.
       snapshot.photoRequirements = currentChecklist?.photoRequirements ?? contract?.rooms ?? snapshot.photoRequirements;
       snapshot.capabilityRequirements = currentChecklist?.capabilityRequirements ?? snapshot.capabilityRequirements;
-      await tx.insert(phase2cAudit).values({
+      await tx.insert(auditEvents).values({
         subjectId: id,
         kind: "checklist_reissued",
         actorId: auth.actorId!,

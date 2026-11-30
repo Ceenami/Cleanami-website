@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import sharp from "sharp";
 import { z } from "zod";
 import { db } from "@/db";
-import { evidencePackets, jobExecutionContracts, jobs, jobsToCleaners, properties, phase2cAudit } from "@/db/schemas";
+import { evidencePackets, jobExecutionContracts, jobs, jobsToCleaners, properties, auditEvents } from "@/db/schemas";
 import { isChecklistSnapshot } from "@/lib/cleaner/checklist-snapshot";
 import { getRoomPhotoRequirements, type RoomPhotosMap } from "@/lib/cleaner/evidence";
 import { createAdminClient } from "@/lib/supabase/server";
@@ -127,7 +127,7 @@ export async function acknowledgeLegacyPhoto(jobId: string, cleanerId: string, r
       checklistLog: { ...log, roomPhotos },
       photoUrls: [...new Set([...(packet.photoUrls ?? []), path])], updatedAt: new Date(),
     }).where(eq(evidencePackets.jobId, jobId));
-    if (isNew) await tx.insert(phase2cAudit).values({
+    if (isNew) await tx.insert(auditEvents).values({
       subjectId: jobId, actorId: cleanerId, kind: "evidence_photo_uploaded",
       payload: { roomKey: ticket.roomKey, clientUploadId: ticket.uploadId, path,
         capturedAt: new Date(ticket.issuedAt).toISOString(), source: "camera_or_gallery" },

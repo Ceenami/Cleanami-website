@@ -66,7 +66,7 @@ exports.verify = async function(ctx) {
     const property = await view.loadPropertyChecklistView(f.property.id, 'standard'), before = await view.loadJobChecklistView(job.id, admin);
     assert.ok(property.items.some(i => i.id === 'custom-later-test')); assert.ok(!before.items.some(i => i.id === 'custom-later-test'));
     const next = await propertyService.issuePropertyChecklist(f.property, []);
-    await db.insert(schema.phase2cAudit).values({ subjectId: job.id, actorId: 'synthetic-admin', kind: 'checklist_reissued', payload: { next, executionRevision: 1 } });
+    await db.insert(schema.auditEvents).values({ subjectId: job.id, actorId: 'synthetic-admin', kind: 'checklist_reissued', payload: { next, executionRevision: 1 } });
     const revised = await view.loadJobChecklistView(job.id, admin);
     assert.equal(revised.executionRevision, 1); assert.equal(revised.sourceLabel, 'Customer Custom'); assert.ok(revised.items.some(i => i.id === 'custom-later-test'));
     assert.equal(JSON.stringify(await jobRow(job.id)), original);
@@ -84,7 +84,7 @@ exports.verify = async function(ctx) {
     await db.insert(schema.evidencePackets).values({ jobId: job.id, isChecklistComplete: true, checklistLog: { items: [{ ...first, completed: true }, { ...second, completed: false }], notes: 'PRIVATE-PACKET-NOTE' } });
     const submitted = await view.loadJobChecklistView(job.id, { kind: 'customer', customerId: f.property.customerId }); assert.equal(submitted.completion, 'submitted'); assert.equal(submitted.items[0].state, 'completed'); assert.equal(submitted.items[1].state, 'not_completed'); assert.equal(submitted.items[2].state, 'not_recorded');
     const changed = { ...snapshot, items: snapshot.items.map(i => i.id === first.id ? { ...i, task: 'Revised task with same ID' } : i) };
-    await db.insert(schema.phase2cAudit).values({ subjectId: job.id, actorId: 'admin', kind: 'checklist_reissued', payload: { next: changed, executionRevision: 1 } });
+    await db.insert(schema.auditEvents).values({ subjectId: job.id, actorId: 'admin', kind: 'checklist_reissued', payload: { next: changed, executionRevision: 1 } });
     assert.equal((await view.loadJobChecklistView(job.id, admin)).items[0].state, 'not_recorded');
     assert.equal(JSON.stringify(submitted).includes('PRIVATE-PACKET-NOTE'), false);
   });

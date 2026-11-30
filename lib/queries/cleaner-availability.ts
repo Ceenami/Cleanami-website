@@ -6,7 +6,7 @@ import {
   cleanerAvailabilitySubmissions,
   jobs,
   jobsToCleaners,
-  phase2cAudit,
+  auditEvents,
 } from "@/db/schemas";
 import { and, eq, gte, lte, inArray, ne, sql } from "drizzle-orm";
 import {
@@ -280,7 +280,7 @@ export async function saveCleanerAvailability(
           submissionStatus: late ? "late_accepted" : "on_time",
           submittedAt: now,
         });
-      await tx.insert(phase2cAudit).values({
+      await tx.insert(auditEvents).values({
         subjectId: cleanerId,
         kind: options?.adminEditReason
           ? "availability_admin_edit"

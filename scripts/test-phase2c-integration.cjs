@@ -11,7 +11,7 @@ exports.verify=async function(ctx){
   const history=async()=>JSON.stringify((await pg.query('select to_jsonb(j) as value from jobs j order by id')).rows);
   const before=await history();
   for(let pass=0;pass<2;pass++)for(const file of ['0049_phase2c_operations.sql','0050_phase2c_assignment_guards.sql','0051_residential_v2_terms_receipts.sql','0052_prospective_job_execution.sql','0053_property_schedule_revisions.sql','0054_rental_charge_receipts.sql','0057_residential_v2_execution_receipts.sql'])
-   await pg.exec(fs.readFileSync(path.join(root,'db/supabase/migrations',file),'utf8'));
+   await pg.exec(require('./migration-sql.cjs').migrationSql(file));
   assert.equal(await history(),before);
  });
  await test('provider truth rejects wrong currency, missing money and full/partial/pending refunds',async()=>{
@@ -86,7 +86,7 @@ exports.verify=async function(ctx){
   assert.equal(JSON.stringify((await db.select().from(schema.jobExecutionContracts).where(eq(schema.jobExecutionContracts.jobId,revised.id)))[0]),contract);
   const effective=await effectiveChecklist(revised.id,revised.checklistSnapshot),live=await contracts.getExecutionContract(revised.id);
   assert.deepEqual(live.checklist.map(i=>i.id),effective.items.map(i=>i.id));
-  const audits=await db.select().from(schema.phase2cAudit).where(and(eq(schema.phase2cAudit.subjectId,revised.id),eq(schema.phase2cAudit.kind,'checklist_reissued')));assert.equal(audits.length,1);
+  const audits=await db.select().from(schema.auditEvents).where(and(eq(schema.auditEvents.subjectId,revised.id),eq(schema.auditEvents.kind,'checklist_reissued')));assert.equal(audits.length,1);
  });
  await test('stale checklist reissue conflicts and preserves the winning revision',async()=>{
   const response=await route.POST(new Request('http://synthetic.invalid/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedSnapshotHash:'0'.repeat(64),expectedPropertyRevision:0,reason:'Stale admin request'})}),{params:Promise.resolve({id:revised.id})});assert.equal(response.status,409);

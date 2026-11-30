@@ -12,7 +12,7 @@ export type PriorityMoveApproval = {
 };
 export async function readPriorityMoveApprovals(sourceJobId: string, cleanerId: string) {
   if (!assignmentExceptionsReady()) return [] as PriorityMoveApproval[];
-  const result = await db.execute(sql`select a.* from phase3a_priority_move_approvals a join phase3a_priority_plans p on p.id=a.plan_id
+  const result = await db.execute(sql`select a.* from property_priority_move_approvals a join property_priority_plans p on p.id=a.plan_id
     where p.donor_job_id=${sourceJobId}::uuid and a.cleaner_id=${cleanerId}::uuid order by a.offered_at desc limit 30`);
   return (Array.isArray(result) ? result : (result as { rows: PriorityMoveApproval[] }).rows) as PriorityMoveApproval[];
 }

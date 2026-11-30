@@ -4,15 +4,15 @@ exports.verify = async function(ctx) {
   const { db, pg, schema, seed, row, test, replace, root, uuid, contracts, service, jpeg, media, reserveInput } = ctx;
   const { eq, and, sql } = require('drizzle-orm');
   const now = new Date(), today = require('../lib/time/eastern.ts').toEasternDateString(now);
-  const events = async () => (await pg.query('select * from phase3a_notification_events order by identity')).rows;
-  const clearEvents = async () => pg.query('delete from phase3a_notification_events');
+  const events = async () => (await pg.query('select * from notification_workflow_events order by identity')).rows;
+  const clearEvents = async () => pg.query('delete from notification_workflow_events');
   await test('follow-up SQL creates private tables, reapplies without backfill or activation', async () => {
-    await pg.exec('DROP TABLE phase3a_notification_events,phase3a_message_status,evidence_upload_phases,job_arrival_conditions');
+    await pg.exec('DROP TABLE notification_workflow_events,message_delivery_statuses,evidence_upload_phases,job_arrival_conditions');
     for (const name of ['0061_phase3a_notification_workflows.sql','0062_phase3a_before_evidence_infrastructure.sql']) {
-      const migration = fs.readFileSync(path.join(root,'db/supabase/migrations',name),'utf8'); await pg.exec(migration); await pg.exec(migration);
+      const migration = require('./migration-sql.cjs').migrationSql(name); await pg.exec(migration); await pg.exec(migration);
     }
     assert.equal((await events()).length,0);
-    for (const table of ['phase3a_notification_events','phase3a_message_status','evidence_upload_phases','job_arrival_conditions']) {
+    for (const table of ['notification_workflow_events','message_delivery_statuses','evidence_upload_phases','job_arrival_conditions']) {
       assert.equal((await pg.query(`select relrowsecurity from pg_class where oid='${table}'::regclass`)).rows[0].relrowsecurity,true);
       for (const role of ['anon','authenticated']) assert.equal((await pg.query(`select has_table_privilege('${role}','${table}','SELECT,INSERT,UPDATE,DELETE') v`)).rows[0].v,false);
     }
@@ -130,9 +130,9 @@ exports.verify = async function(ctx) {
   await test('delivery callbacks are monotonic, idempotent, and can arrive before send logging',async()=>{
     const status=require('../lib/services/notifications/message-status.ts'),sid='SM'+'1'.repeat(32);
     await status.recordMessageStatus(sid,'delivered',null);await status.recordMessageStatus(sid,'sent',null);await status.recordMessageStatus(sid,'failed','30003');await status.recordMessageStatus(sid,'delivered',null);
-    assert.equal((await pg.query('select status from phase3a_message_status where message_sid=$1',[sid])).rows[0].status,'delivered');
+    assert.equal((await pg.query('select status from message_delivery_statuses where message_sid=$1',[sid])).rows[0].status,'delivered');
     const sid2='SM'+'2'.repeat(32);await status.recordMessageStatus(sid2,'sent',null);await status.recordMessageStatus(sid2,'undelivered','30003');
-    assert.equal((await pg.query('select status from phase3a_message_status where message_sid=$1',[sid2])).rows[0].status,'undelivered');
+    assert.equal((await pg.query('select status from message_delivery_statuses where message_sid=$1',[sid2])).rows[0].status,'undelivered');
   });
   await test('Twilio status endpoint requires a valid signature, configured account and supported status',async()=>{
     const twilio=require('twilio'),url='https://callbacks.example.invalid/api/twilio/status',token='synthetic-webhook-token',account='AC'+'a'.repeat(32);
@@ -142,7 +142,7 @@ exports.verify = async function(ctx) {
     const params={AccountSid:account,MessageSid:'SM'+'3'.repeat(32),MessageStatus:'delivered'};
     assert.equal((await post(params,'forged')).status,403);assert.equal((await post({...params,AccountSid:'AC'+'b'.repeat(32)})).status,403);
     assert.equal((await post({...params,MessageStatus:'invented'})).status,400);assert.equal((await post(params)).status,204);
-    assert.equal((await pg.query('select status from phase3a_message_status where message_sid=$1',[params.MessageSid])).rows[0].status,'delivered');
+    assert.equal((await pg.query('select status from message_delivery_statuses where message_sid=$1',[params.MessageSid])).rows[0].status,'delivered');
     for(const key of ['TWILIO_AUTH_TOKEN','TWILIO_ACCOUNT_SID','TWILIO_STATUS_WEBHOOK_URL'])delete process.env[key];
   });
   await test('GPS follow-up uses existing arrival allowance, dedupes, and stops after a real check-in',async()=>{
@@ -155,17 +155,17 @@ exports.verify = async function(ctx) {
   });
   await test('global notification queue includes initial offer and underlying channel failures',async()=>{
     process.env.ASSIGNMENT_OFFERS_SCHEMA_READY='true';const filters=require('../lib/services/assignment/lifecycle-read.service.ts');
-    const f=await fixture();await pg.query('insert into phase3a_offer_jobs(job_id) values($1)',[f.job.id]);
+    const f=await fixture();await pg.query('insert into assignment_offer_jobs(job_id) values($1)',[f.job.id]);
     // Membership trigger preceded enrollment; issue its normal current working offer now.
-    await pg.query("insert into phase3a_assignment_offers(job_id,cleaner_id,role,schedule_version,dispatch_state) values($1,$2,'primary',1,'failed')",[f.job.id,f.cleaner.id]);
+    await pg.query("insert into assignment_offers(job_id,cleaner_id,role,schedule_version,dispatch_state) values($1,$2,'primary',1,'failed')",[f.job.id,f.cleaner.id]);
     const matches=await db.select({id:schema.jobs.id}).from(schema.jobs).where(and(eq(schema.jobs.id,f.job.id),filters.assignmentIssueFilter('notification_attention')));assert.equal(matches.length,1);
     assert.equal((await db.select({id:schema.jobs.id}).from(schema.jobs).where(and(eq(schema.jobs.id,f.job.id),filters.assignmentIssueFilter('missing_confirmation')))).length,1);
     await db.insert(schema.notificationLog).values({channel:'email',trigger:'synthetic',recipient:'manager@example.invalid',jobId:receiptJob.job.id,status:'failed'});
     assert.equal((await db.select({id:schema.jobs.id}).from(schema.jobs).where(and(eq(schema.jobs.id,receiptJob.job.id),filters.assignmentIssueFilter('notification_attention')))).length,1);
     const empty=await fixture();await db.transaction(async tx=>{await tx.delete(schema.jobsToCleaners).where(eq(schema.jobsToCleaners.jobId,empty.job.id));await tx.update(schema.jobs).set({status:'unassigned'}).where(eq(schema.jobs.id,empty.job.id));});
     assert.equal((await db.select({id:schema.jobs.id}).from(schema.jobs).where(and(eq(schema.jobs.id,empty.job.id),filters.assignmentIssueFilter('coverage_incomplete')))).length,1);
-    const predicate=(await pg.query("select prosrc from pg_proc where oid='phase3a_candidate_is_eligible(uuid,uuid,uuid,text)'::regprocedure")).rows[0].prosrc;
-    assert.ok(!/for update|for share|pg_advisory|phase3a_assert_candidate/i.test(predicate));
+    const predicate=(await pg.query("select prosrc from pg_proc where oid='assignment_candidate_is_eligible(uuid,uuid,uuid,text)'::regprocedure")).rows[0].prosrc;
+    assert.ok(!/for update|for share|pg_advisory|assignment_assert_candidate/i.test(predicate));
     await db.select({id:schema.jobs.id}).from(schema.jobs).where(filters.assignmentIssueFilter('coverage_incomplete')).limit(2);
   });
   await test('jobless notification follow-up API refuses non-admins and exposes private operational states only to admin',async()=>{

@@ -83,7 +83,7 @@ exports.verify = async function(ctx) {
   const deliveries = [], management = [], intentMap = new Map(), keys = new Map();
   // The shared harness builds explicit indexes; public upsert also needs these
   // inline column uniqueness declarations from customers.schema.ts.
-  await pg.exec("CREATE UNIQUE INDEX phase3a_customer_email ON customers(email); CREATE UNIQUE INDEX phase3a_customer_stripe ON customers(stripe_customer_id);");
+  await pg.exec("CREATE UNIQUE INDEX test_customers_email_idx ON customers(email); CREATE UNIQUE INDEX test_customers_stripe_idx ON customers(stripe_customer_id);");
   const provider = {
     customers: { list: async () => ({ data: [] }), create: async () => ({ id: `cus_${uuid()}` }), retrieve: async id => ({ id }), update: async id => ({ id }) },
     paymentMethods: { list: async () => ({ data: [{ id: "pm_synthetic" }] }) },

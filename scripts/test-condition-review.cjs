@@ -29,7 +29,7 @@ exports.verify = async function(ctx, harness) {
   const service = require(path.join(root, 'lib/services/condition-review.service.ts'));
   const action = { action: 'reject', reason: 'We cannot safely perform the requested cleaning.' };
   const saved = id => db.query.jobs.findFirst({ where: eq(schema.jobs.id, id) });
-  const audits = id => db.select().from(schema.phase2cAudit).where(eq(schema.phase2cAudit.subjectId, id));
+  const audits = id => db.select().from(schema.auditEvents).where(eq(schema.auditEvents.subjectId, id));
   function bindPayment(job, amount) {
     const intent = { id: job.paymentIntentId, status: 'succeeded', amount, amount_received: amount, currency: 'usd',
       latest_charge: { id: `ch_${uuid()}`, payment_intent: job.paymentIntentId, amount, currency: 'usd', paid: true, captured: true, amount_refunded: 0 } };
@@ -157,7 +157,7 @@ exports.verify = async function(ctx, harness) {
     assert.equal((await service.actOnConditionReview(f.job.id, 'admin', action)).status, 'refunded'); assert.equal(requests.at(-1).key, key);
     const old = await fixture(); failBefore = true; await service.actOnConditionReview(old.job.id, 'admin', action);
     const attempt = (await audits(old.job.id)).find(r => r.kind === 'condition_refund_attempt');
-    await db.update(schema.phase2cAudit).set({ createdAt: new Date(Date.now() - 25 * 3600000) }).where(eq(schema.phase2cAudit.id, attempt.id));
+    await db.update(schema.auditEvents).set({ createdAt: new Date(Date.now() - 25 * 3600000) }).where(eq(schema.auditEvents.id, attempt.id));
     const count = requests.length; assert.equal((await service.actOnConditionReview(old.job.id, 'admin', action)).status, 'review_required'); assert.equal(requests.length, count);
   });
   await test('prior successful partial/full refunds use remaining balance only; pending prior refunds block a new request', async () => {

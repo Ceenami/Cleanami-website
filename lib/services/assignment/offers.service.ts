@@ -41,23 +41,23 @@ export type OfferCoverage = { offers: AssignmentOffer[]; events: unknown[]; name
 
 export async function isOfferJob(jobId: string, tx: Tx | typeof db = db) {
   if (!offerSchemaReady()) return false;
-  return queryRows(await tx.execute(sql`select job_id from phase3a_offer_jobs where job_id=${jobId}::uuid`)).length > 0;
+  return queryRows(await tx.execute(sql`select job_id from assignment_offer_jobs where job_id=${jobId}::uuid`)).length > 0;
 }
 export async function enrollOfferJob(tx: Tx, jobId: string) {
   if (!offerEnrollmentEnabled()) return false;
   // Called by the engine while holding the job lock, before new memberships.
-  if (assignmentExceptionsEnrollment() && lifecycleEnrollmentEnabled()) await tx.execute(sql`insert into phase3a_offer_jobs(job_id,lifecycle_enabled,automation_policy) values(${jobId}::uuid,true,${ASSIGNMENT_AUTOMATION_POLICY}) on conflict do nothing`);
-  else if (lifecycleEnrollmentEnabled()) await tx.execute(sql`insert into phase3a_offer_jobs(job_id,lifecycle_enabled) values(${jobId}::uuid,true) on conflict do nothing`);
-  else await tx.execute(sql`insert into phase3a_offer_jobs(job_id) values(${jobId}::uuid) on conflict do nothing`);
+  if (assignmentExceptionsEnrollment() && lifecycleEnrollmentEnabled()) await tx.execute(sql`insert into assignment_offer_jobs(job_id,lifecycle_enabled,automation_policy) values(${jobId}::uuid,true,${ASSIGNMENT_AUTOMATION_POLICY}) on conflict do nothing`);
+  else if (lifecycleEnrollmentEnabled()) await tx.execute(sql`insert into assignment_offer_jobs(job_id,lifecycle_enabled) values(${jobId}::uuid,true) on conflict do nothing`);
+  else await tx.execute(sql`insert into assignment_offer_jobs(job_id) values(${jobId}::uuid) on conflict do nothing`);
   return true;
 }
 export async function createBackupOffer(tx: Tx, jobId: string, cleanerId: string, workerId: string) {
   const [worker] = await tx.select({ role: jobsToCleaners.role }).from(jobsToCleaners)
     .where(and(eq(jobsToCleaners.jobId, jobId), eq(jobsToCleaners.cleanerId, workerId)));
   if (!worker) throw new OfferConflict("Working assignment changed");
-  await tx.execute(sql`select phase3a_assert_candidate(${jobId}::uuid,${cleanerId}::uuid,${workerId}::uuid,${worker.role}::text)`);
-  await tx.execute(sql`insert into phase3a_assignment_offers(job_id,cleaner_id,role,paired_worker_id,schedule_version)
-    select job_id,${cleanerId}::uuid,'backup',${workerId}::uuid,schedule_version from phase3a_offer_jobs where job_id=${jobId}::uuid`);
+  await tx.execute(sql`select assignment_assert_candidate(${jobId}::uuid,${cleanerId}::uuid,${workerId}::uuid,${worker.role}::text)`);
+  await tx.execute(sql`insert into assignment_offers(job_id,cleaner_id,role,paired_worker_id,schedule_version)
+    select job_id,${cleanerId}::uuid,'backup',${workerId}::uuid,schedule_version from assignment_offer_jobs where job_id=${jobId}::uuid`);
 }
 
 /** Eligibility is re-evaluated, so an old acceptance cannot disguise lost qualification. */
@@ -65,11 +65,11 @@ export function readOfferCoverage(jobId: string): Promise<OfferCoverage | null>;
 export function readOfferCoverage(jobId: string, cleanerId: string): Promise<{ offers: AssignmentOffer[]; reconfirmations: Reconfirmation[]; priorityMoves: PriorityMoveApproval[]; priorityWaiting: boolean } | null>;
 export async function readOfferCoverage(jobId: string, cleanerId?: string) {
   if (!(await isOfferJob(jobId))) return null;
-  const offers = queryRows<AssignmentOffer>(await db.execute(sql`select * from phase3a_assignment_offers where job_id=${jobId}::uuid order by version desc`));
+  const offers = queryRows<AssignmentOffer>(await db.execute(sql`select * from assignment_offers where job_id=${jobId}::uuid order by version desc`));
   const lifecycle = await readLifecycle(jobId, cleanerId);
   if (cleanerId) {
     const priorityMoves = await readPriorityMoveApprovals(jobId,cleanerId);
-    const priorityWaiting = prioritySchemaReady() && queryRows(await db.execute(sql`select p.id from phase3a_priority_plans p join phase3a_assignment_offers o on o.id=p.replacement_offer_id where p.donor_job_id=${jobId}::uuid and o.cleaner_id=${cleanerId}::uuid and o.state='accepted' and p.state='pending'`)).length > 0;
+    const priorityWaiting = prioritySchemaReady() && queryRows(await db.execute(sql`select p.id from property_priority_plans p join assignment_offers o on o.id=p.replacement_offer_id where p.donor_job_id=${jobId}::uuid and o.cleaner_id=${cleanerId}::uuid and o.state='accepted' and p.state='pending'`)).length > 0;
     return { offers: offers.filter(o => o.cleaner_id === cleanerId), reconfirmations: lifecycle.reconfirmations, priorityMoves, priorityWaiting };
   }
   const job = await db.query.jobs.findFirst({ where: eq(jobs.id, jobId), with: { cleaners: true } });
@@ -82,7 +82,7 @@ export async function readOfferCoverage(jobId: string, cleanerId?: string) {
   const issues: string[] = [];
   const lifecycleWarnings: string[] = [];
   if (prioritySchemaReady()) {
-    const plans = queryRows<{ state: string }>(await db.execute(sql`select state from phase3a_priority_plans where target_job_id=${jobId}::uuid and state='pending'`));
+    const plans = queryRows<{ state: string }>(await db.execute(sql`select state from property_priority_plans where target_job_id=${jobId}::uuid and state='pending'`));
     if (plans.length) {
       if (job.status === "assigned" && workers.length) lifecycleWarnings.push("Property priority move pending; current working coverage retained");
       else issues.push("Property priority replacement pending; donor working assignment retained");
@@ -116,12 +116,12 @@ export async function readOfferCoverage(jobId: string, cleanerId?: string) {
     if (["assigned", "unassigned"].includes(job.status ?? "")) {
       for (const candidate of [worker.cleanerId, ...(backup ? [backup.cleaner_id] : [])]) {
         try {
-          await db.execute(sql`select phase3a_assert_candidate(${jobId}::uuid,${candidate}::uuid,${worker.cleanerId}::uuid,${worker.role}::text)`);
+          await db.execute(sql`select assignment_assert_candidate(${jobId}::uuid,${candidate}::uuid,${worker.cleanerId}::uuid,${worker.role}::text)`);
         } catch { issues.push(`Qualification or availability needs review: ${names[candidate] ?? "Cleaner"}`); }
       }
     }
   }
-  const events = queryRows(await db.execute(sql`select e.* from phase3a_offer_events e join phase3a_assignment_offers o on o.id=e.offer_id where o.job_id=${jobId}::uuid order by e.id desc limit 200`));
+  const events = queryRows(await db.execute(sql`select e.* from assignment_offer_events e join assignment_offers o on o.id=e.offer_id where o.job_id=${jobId}::uuid order by e.id desc limit 200`));
   return { offers, events, names, issues, complete: issues.length === 0, label: issues.length ? "Coverage Incomplete" : "Coverage Complete", ...lifecycle, lifecycleWarnings };
 }
 
@@ -137,14 +137,14 @@ export async function offerPairedPromotionInTransaction(tx: Tx, jobId: string, w
     const [job] = await tx.select().from(jobs).where(eq(jobs.id, jobId)).for("update");
     if (!job || !(await isOfferJob(jobId, tx))) throw new OfferConflict("Offer workflow unavailable");
     await tx.execute(sql`select set_config('cleannami.assignment_actor',${actorId},true)`);
-    const [existing] = queryRows<AssignmentOffer>(await tx.execute(sql`select * from phase3a_assignment_offers where job_id=${jobId}::uuid and replaces_cleaner_id=${workerId}::uuid and state='pending'`));
+    const [existing] = queryRows<AssignmentOffer>(await tx.execute(sql`select * from assignment_offers where job_id=${jobId}::uuid and replaces_cleaner_id=${workerId}::uuid and state='pending'`));
     if (existing) return existing;
-    const [backup] = queryRows<AssignmentOffer>(await tx.execute(sql`select * from phase3a_assignment_offers where job_id=${jobId}::uuid and paired_worker_id=${workerId}::uuid and role='backup' and state='accepted' for update`));
+    const [backup] = queryRows<AssignmentOffer>(await tx.execute(sql`select * from assignment_offers where job_id=${jobId}::uuid and paired_worker_id=${workerId}::uuid and role='backup' and state='accepted' for update`));
     const [worker] = await tx.select().from(jobsToCleaners).where(and(eq(jobsToCleaners.jobId, jobId), eq(jobsToCleaners.cleanerId, workerId)));
     if (!backup || !worker) throw new OfferConflict("No confirmed paired backup; admin coverage review required");
-    await tx.execute(sql`select phase3a_assert_candidate(${jobId}::uuid,${backup.cleaner_id}::uuid,${workerId}::uuid,${worker.role}::text)`);
-    await tx.execute(sql`update phase3a_assignment_offers set state='revoked',revoked_at=now(),reason='working_role_offered' where id=${backup.id}::uuid`);
-    return queryRows<AssignmentOffer>(await tx.execute(sql`insert into phase3a_assignment_offers(job_id,cleaner_id,role,replaces_cleaner_id,schedule_version,swap_request_id)
+    await tx.execute(sql`select assignment_assert_candidate(${jobId}::uuid,${backup.cleaner_id}::uuid,${workerId}::uuid,${worker.role}::text)`);
+    await tx.execute(sql`update assignment_offers set state='revoked',revoked_at=now(),reason='working_role_offered' where id=${backup.id}::uuid`);
+    return queryRows<AssignmentOffer>(await tx.execute(sql`insert into assignment_offers(job_id,cleaner_id,role,replaces_cleaner_id,schedule_version,swap_request_id)
       values(${jobId}::uuid,${backup.cleaner_id}::uuid,${worker.role},${workerId}::uuid,${backup.schedule_version},${swapRequestId ?? null}::uuid) returning *`))[0];
 }
 
@@ -162,7 +162,7 @@ export async function respondToOffer(input: { jobId: string; cleanerId: string; 
   const result = await db.transaction(async tx => {
     const [job] = await tx.select().from(jobs).where(eq(jobs.id, input.jobId)).for("update");
     if (!job || !(await isOfferJob(input.jobId, tx))) throw new OfferConflict("Offer unavailable");
-    const [offer] = queryRows<AssignmentOffer>(await tx.execute(sql`select o.* from phase3a_assignment_offers o join phase3a_offer_jobs j on j.job_id=o.job_id and j.schedule_version=o.schedule_version
+    const [offer] = queryRows<AssignmentOffer>(await tx.execute(sql`select o.* from assignment_offers o join assignment_offer_jobs j on j.job_id=o.job_id and j.schedule_version=o.schedule_version
       where o.id=${input.offerId}::uuid and o.job_id=${input.jobId}::uuid and o.cleaner_id=${input.cleanerId}::uuid and o.version=${input.version} and o.schedule_version=${input.scheduleVersion} and o.role=${input.role} for update of o`));
     if (!offer || offer.state === "revoked") throw new OfferConflict("This offer changed. Refresh before responding.");
     if (offer.state === input.response) return offer; // Same exact request is idempotent.
@@ -176,8 +176,8 @@ export async function respondToOffer(input: { jobId: string; cleanerId: string; 
     if (!["assigned", "unassigned"].includes(job.status ?? "")) throw new OfferConflict("Job is no longer open for responses");
     const member = await tx.query.jobsToCleaners.findFirst({ where: and(eq(jobsToCleaners.jobId, input.jobId), eq(jobsToCleaners.cleanerId, input.cleanerId)) });
     if (!member || (!offer.replaces_cleaner_id && member.role !== offer.role) || (offer.replaces_cleaner_id && member.role !== "backup")) throw new OfferConflict("Assignment changed");
-    if (input.response === "accepted") await tx.execute(sql`select phase3a_assert_candidate(${input.jobId}::uuid,${input.cleanerId}::uuid,${offer.paired_worker_id ?? offer.replaces_cleaner_id}::uuid,${offer.role === "backup" ? "primary" : offer.role}::text)`);
-    const [updated] = queryRows<AssignmentOffer>(await tx.execute(sql`update phase3a_assignment_offers set state=${input.response},responded_at=now() where id=${offer.id}::uuid returning *`));
+    if (input.response === "accepted") await tx.execute(sql`select assignment_assert_candidate(${input.jobId}::uuid,${input.cleanerId}::uuid,${offer.paired_worker_id ?? offer.replaces_cleaner_id}::uuid,${offer.role === "backup" ? "primary" : offer.role}::text)`);
+    const [updated] = queryRows<AssignmentOffer>(await tx.execute(sql`update assignment_offers set state=${input.response},responded_at=now() where id=${offer.id}::uuid returning *`));
     if (input.response === "accepted" && offer.replaces_cleaner_id) {
       const [original] = await tx.select().from(jobsToCleaners).where(and(eq(jobsToCleaners.jobId, input.jobId), eq(jobsToCleaners.cleanerId, offer.replaces_cleaner_id)));
       if (!original || original.role !== offer.role) throw new OfferConflict("Working slot changed");
@@ -196,17 +196,17 @@ export async function respondToOffer(input: { jobId: string; cleanerId: string; 
   });
   if (result.state === "accepted" && result.replaces_cleaner_id) {
     try { await repairPairedBackups(input.jobId); } catch (error) { console.error("[offers] replacement backup search failed", error); }
-    const claimed = queryRows(await db.execute(sql`insert into phase3a_coverage_alerts(job_id,identity) values(${input.jobId}::uuid,${`released:${result.id}`}) on conflict do nothing returning job_id`));
+    const claimed = queryRows(await db.execute(sql`insert into assignment_coverage_alerts(job_id,identity) values(${input.jobId}::uuid,${`released:${result.id}`}) on conflict do nothing returning job_id`));
     if (claimed.length && !notificationWorkflowCutoff()) {
       try { await notifyCleaner({ cleanerId: result.replaces_cleaner_id, type: "assignment", title: "Working replacement confirmed", message: "Your replacement accepted the working role. You are no longer assigned to this job.", jobId: input.jobId, url: "/cleaner/jobs" }); } catch (error) { console.error("[offers] release notification failed", error); }
     }
   } else if (result.state === "declined" && result.role !== "backup") {
     try { await offerPairedPromotion(input.jobId, input.cleanerId, input.cleanerId); } catch { /* Alert remaining coverage without removing the reserved worker. */ }
   } else if (result.state === "accepted" && result.role === "backup" && result.paired_worker_id) {
-    const declined = queryRows(await db.execute(sql`select old.id from phase3a_assignment_offers old
+    const declined = queryRows(await db.execute(sql`select old.id from assignment_offers old
       where old.job_id=${input.jobId}::uuid and old.cleaner_id=${result.paired_worker_id}::uuid and old.schedule_version=${result.schedule_version}
       and (old.state='declined' or old.reason in ('replacement_requested','response_deadline_expired'))
-      and not exists(select 1 from phase3a_assignment_offers newer where newer.job_id=old.job_id and newer.cleaner_id=old.cleaner_id and newer.version>old.version and newer.role in ('primary','laundry_lead') and newer.state in ('pending','accepted'))`));
+      and not exists(select 1 from assignment_offers newer where newer.job_id=old.job_id and newer.cleaner_id=old.cleaner_id and newer.version>old.version and newer.role in ('primary','laundry_lead') and newer.state in ('pending','accepted'))`));
     if (declined.length) try { await offerPairedPromotion(input.jobId, result.paired_worker_id, input.cleanerId); } catch { /* Retain incomplete coverage for review. */ }
   }
   if (result.state === "declined") {
@@ -219,11 +219,11 @@ export async function respondToOffer(input: { jobId: string; cleanerId: string; 
 /** No uncertain-send replay. The existing adapters retain per-channel attempt outcomes. */
 export async function dispatchJobOffers(jobId: string) {
   if (!(await isOfferJob(jobId))) return;
-  const [revision] = queryRows<{ change_version: number }>(await db.execute(sql`select change_version from phase3a_offer_jobs where job_id=${jobId}::uuid`));
-  const offers = queryRows<AssignmentOffer>(await db.execute(sql`update phase3a_assignment_offers set dispatch_state='claimed',dispatch_at=now()
+  const [revision] = queryRows<{ change_version: number }>(await db.execute(sql`select change_version from assignment_offer_jobs where job_id=${jobId}::uuid`));
+  const offers = queryRows<AssignmentOffer>(await db.execute(sql`update assignment_offers set dispatch_state='claimed',dispatch_at=now()
     where job_id=${jobId}::uuid and state='pending' and dispatch_state='pending' returning *`));
   for (const offer of offers) {
-    const active = queryRows(await db.execute(sql`select o.id from phase3a_assignment_offers o join jobs j on j.id=o.job_id where o.id=${offer.id}::uuid and o.state='pending' and j.status::text in ('assigned','unassigned') ${lifecycleSchemaReady() ? sql`and (o.response_due_at is null or o.response_due_at>clock_timestamp())` : sql``}`));
+    const active = queryRows(await db.execute(sql`select o.id from assignment_offers o join jobs j on j.id=o.job_id where o.id=${offer.id}::uuid and o.state='pending' and j.status::text in ('assigned','unassigned') ${lifecycleSchemaReady() ? sql`and (o.response_due_at is null or o.response_due_at>clock_timestamp())` : sql``}`));
     if (!active.length) continue;
     const url = `/cleaner/jobs/${jobId}?offerId=${offer.id}&version=${offer.version}&role=${offer.role}`;
     const backup = offer.role === "backup";
@@ -243,20 +243,20 @@ export async function dispatchJobOffers(jobId: string) {
         if (!result.success) failed = true;
       } else failed = true;
     } catch { failed = true; }
-    await db.execute(sql`update phase3a_assignment_offers set dispatch_state=${failed ? "failed" : "sent"} where id=${offer.id}::uuid and dispatch_state='claimed'`);
+    await db.execute(sql`update assignment_offers set dispatch_state=${failed ? "failed" : "sent"} where id=${offer.id}::uuid and dispatch_state='claimed'`);
   }
   if (lifecycleSchemaReady()) await dispatchImmediateAwareness(jobId);
   // One alert identity per response/schedule/assignment state, retained durably.
   await alertIncompleteCoverage(jobId);
-  await db.execute(sql`update phase3a_offer_jobs set needs_dispatch=false where job_id=${jobId}::uuid and change_version=${revision.change_version}`);
+  await db.execute(sql`update assignment_offer_jobs set needs_dispatch=false where job_id=${jobId}::uuid and change_version=${revision.change_version}`);
 }
 
 /** Short-notice awareness is attempted with initial dispatch rather than waiting for cron. */
 async function dispatchImmediateAwareness(jobId: string) {
   const claimed = queryRows<{ id: string }>(await db.execute(sql`
-    update phase3a_lifecycle_actions a set dispatch_state='claimed',claimed_at=clock_timestamp()
+    update assignment_lifecycle_actions a set dispatch_state='claimed',claimed_at=clock_timestamp()
     where a.dispatch_state='pending' and a.kind in ('immediate_admin','deadline_policy_review') and exists(
-      select 1 from phase3a_assignment_offers o join phase3a_offer_jobs j on j.job_id=o.job_id and j.schedule_version=o.schedule_version
+      select 1 from assignment_offers o join assignment_offer_jobs j on j.job_id=o.job_id and j.schedule_version=o.schedule_version
       join jobs job on job.id=o.job_id join jobs_to_cleaners x on x.job_id=o.job_id and x.cleaner_id=o.cleaner_id
       where o.id=a.offer_id and o.job_id=${jobId}::uuid and o.state in ('pending','accepted')
       and job.status::text in ('assigned','unassigned') and job.check_in_time<o.offered_at+interval '24 hours'
@@ -266,7 +266,7 @@ async function dispatchImmediateAwareness(jobId: string) {
     try {
       failed = !(await notifyAdmins({ type: "assignment", title: "Short-notice assignment under 24 hours", message: "An assignment was created less than 24 hours before the clean. Review current responses, any timing decisions and coverage in job oversight.", jobId, url: `/admin/job-oversight/${jobId}`, email: true, eventIdentity: `assignment-lifecycle:${action.id}` }));
     } catch { failed = true; }
-    await db.execute(sql`update phase3a_lifecycle_actions set dispatch_state=${failed ? "failed" : "sent"} where id=${action.id}::uuid and dispatch_state='claimed'`);
+    await db.execute(sql`update assignment_lifecycle_actions set dispatch_state=${failed ? "failed" : "sent"} where id=${action.id}::uuid and dispatch_state='claimed'`);
   }
 }
 
@@ -274,13 +274,13 @@ async function alertIncompleteCoverage(jobId: string) {
   const coverage = await readOfferCoverage(jobId);
   if (!coverage || !("complete" in coverage) || coverage.complete) return;
   const identity = coverage.offers.map(o => `${o.version}:${o.state}`).join(",");
-  const claimed = queryRows(await db.execute(sql`insert into phase3a_coverage_alerts(job_id,identity) values(${jobId}::uuid,${identity}) on conflict do nothing returning job_id`));
+  const claimed = queryRows(await db.execute(sql`insert into assignment_coverage_alerts(job_id,identity) values(${jobId}::uuid,${identity}) on conflict do nothing returning job_id`));
   if (claimed.length) await notifyAdmins({ type: "assignment", title: "Coverage Incomplete", message: "Working or paired backup coverage needs review. See assignment responses and delivery outcomes.", jobId, url: `/admin/job-oversight/${jobId}`, email: true, eventIdentity: `coverage:${jobId}:${identity}` });
 }
 
 export async function dispatchPendingOffers() {
   if (!offerSchemaReady()) return;
-  const pending = queryRows<{ job_id: string }>(await db.execute(sql`select job_id from phase3a_offer_jobs where needs_dispatch=true order by created_at limit 50`));
+  const pending = queryRows<{ job_id: string }>(await db.execute(sql`select job_id from assignment_offer_jobs where needs_dispatch=true order by created_at limit 50`));
   for (const job of pending) await dispatchJobOffers(job.job_id);
 }
 
@@ -289,21 +289,21 @@ export async function repairPairedBackups(jobId: string) {
   if (!(await isOfferJob(jobId))) return;
   const job = await db.query.jobs.findFirst({ where: eq(jobs.id, jobId), with: { cleaners: { with: { cleaner: true } } } });
   if (!job?.propertyId) throw new OfferConflict("Missing property");
-  const current = queryRows<AssignmentOffer>(await db.execute(sql`select * from phase3a_assignment_offers where job_id=${jobId}::uuid and state<>'revoked'`));
+  const current = queryRows<AssignmentOffer>(await db.execute(sql`select * from assignment_offers where job_id=${jobId}::uuid and state<>'revoked'`));
   // A stopped discretionary move does not blacklist its willing standby cleaner.
   // Reoffer standby explicitly; an actual decline remains excluded.
-  const unavailable = queryRows<{ cleaner_id: string }>(await db.execute(sql`select distinct o.cleaner_id from phase3a_assignment_offers o join phase3a_offer_jobs j on j.job_id=o.job_id and j.schedule_version=o.schedule_version where o.job_id=${jobId}::uuid and ((o.role<>'backup' and o.reason is distinct from 'priority_plan_closed') or o.reason='response_deadline_expired' or exists(select 1 from phase3a_offer_events e where e.offer_id=o.id and e.kind='declined'))`));
+  const unavailable = queryRows<{ cleaner_id: string }>(await db.execute(sql`select distinct o.cleaner_id from assignment_offers o join assignment_offer_jobs j on j.job_id=o.job_id and j.schedule_version=o.schedule_version where o.job_id=${jobId}::uuid and ((o.role<>'backup' and o.reason is distinct from 'priority_plan_closed') or o.reason='response_deadline_expired' or exists(select 1 from assignment_offer_events e where e.offer_id=o.id and e.kind='declined'))`));
   const workers = job.cleaners.filter(a => ["primary", "laundry_lead"].includes(a.role) && !current.some(o => o.paired_worker_id === a.cleanerId && o.state !== "declined"));
   const candidates = (await buildCandidates(job.propertyId)).filter(c => !unavailable.some(o => o.cleaner_id === c.cleanerId) && !job.cleaners.some(a => a.cleanerId === c.cleanerId && a.role !== "backup") && !current.some(o => o.cleaner_id === c.cleanerId));
   const validPairs = new Set<string>();
   for (const worker of workers) for (const candidate of candidates) {
-    try { await db.execute(sql`select phase3a_assert_candidate(${jobId}::uuid,${candidate.cleanerId}::uuid,${worker.cleanerId}::uuid,${worker.role}::text)`); validPairs.add(`${worker.cleanerId}:${candidate.cleanerId}`); } catch { /* A shortage remains visible to admin. */ }
+    try { await db.execute(sql`select assignment_assert_candidate(${jobId}::uuid,${candidate.cleanerId}::uuid,${worker.cleanerId}::uuid,${worker.role}::text)`); validPairs.add(`${worker.cleanerId}:${candidate.cleanerId}`); } catch { /* A shortage remains visible to admin. */ }
   }
   const pairs = pairQualifiedBackups(workers.map(w => ({ cleanerId: w.cleanerId, role: w.role })), candidates.map(c => ({ ...c, role: "backup" as const })), (b, w) => validPairs.has(`${w.cleanerId}:${b.cleanerId}`));
   await db.transaction(async tx => {
     await tx.select({ id: jobs.id }).from(jobs).where(eq(jobs.id, jobId)).for("update");
     for (const { worker, backup } of pairs) {
-      await tx.execute(sql`update phase3a_assignment_offers set state='revoked',revoked_at=now(),reason='backup_reoffered' where job_id=${jobId}::uuid and cleaner_id=${backup.cleanerId}::uuid and state='declined'`);
+      await tx.execute(sql`update assignment_offers set state='revoked',revoked_at=now(),reason='backup_reoffered' where job_id=${jobId}::uuid and cleaner_id=${backup.cleanerId}::uuid and state='declined'`);
       await tx.insert(jobsToCleaners).values({ jobId, cleanerId: backup.cleanerId, role: "backup" }).onConflictDoNothing();
       await createBackupOffer(tx, jobId, backup.cleanerId, worker.cleanerId);
     }

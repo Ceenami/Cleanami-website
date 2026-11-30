@@ -4,7 +4,7 @@ import { db } from "@/db";
 import {
   propertyAssignmentPolicy,
   properties,
-  phase2cAudit,
+  auditEvents,
 } from "@/db/schemas";
 import { eq, sql } from "drizzle-orm";
 import { getAdminAuth } from "@/lib/admin-auth";
@@ -76,7 +76,7 @@ export async function POST(
           target: propertyAssignmentPolicy.propertyId,
           set: values,
         });
-      await tx.insert(phase2cAudit).values({
+      await tx.insert(auditEvents).values({
         subjectId: id,
         actorId: auth.actorId!,
         kind: "property_assignment_policy",
