@@ -1,7 +1,9 @@
 import "server-only";
 import { insertIssuedJobs } from "@/lib/services/job-execution-contract";
-import { readSubscriptionTerm, withinRecordedTerm } from "@/lib/services/subscription-term.service";
+import { readServiceNotBefore, readSubscriptionTerm, withinRecordedTerm } from "@/lib/services/subscription-term.service";
 import { calendarDay, rentalSchedule } from "@/lib/jobs/execution-policy";
+import { firstCleanFloor, gateEventsByCleanDay } from "@/lib/jobs/first-clean-gate";
+import { toEasternDateString } from "@/lib/time/eastern";
 import type { Database } from "@/db";
 import { schema } from "@/db";
 import { jobs } from "@/db/schemas";
@@ -73,11 +75,18 @@ type SyncInput = {
   propertyId?: string;
 };
 
+type SyncOptions = {
+  /** Sync clock. Tests inject it; production uses the current time. */
+  now?: Date;
+};
+
 type SyncContext = {
   subscriptionId: string;
   propertyId: string;
   iCalUrl: string;
   subscriptionStartDate: Date;
+  /** `subscriptions.start_date` as stored (YYYY-MM-DD). */
+  subscriptionStartDay: string;
 };
 
 type PropertyDetails = {
@@ -110,7 +119,7 @@ export class ICalService {
     this.db = db;
   }
 
-  public async syncCalendar(args: SyncInput) {
+  public async syncCalendar(args: SyncInput, options: SyncOptions = {}) {
     console.log(`Starting calendar sync with args:`, args);
 
     const contextResult = await this._getContext(args);
@@ -118,7 +127,7 @@ export class ICalService {
       return { success: false, message: contextResult.message };
     }
 
-    const { subscriptionId, propertyId, iCalUrl, subscriptionStartDate } =
+    const { subscriptionId, propertyId, iCalUrl, subscriptionStartDate, subscriptionStartDay } =
       contextResult.data;
 
     const events = await this._fetchAndParseCalendar(iCalUrl);
@@ -150,8 +159,10 @@ export class ICalService {
         subscriptionId,
         propertyId,
         subscriptionStartDate,
+        subscriptionStartDay,
       },
       property,
+      options.now ?? new Date(),
     );
 
     console.log(`Sync complete. Total jobs synced: ${result.totalSynced}`);
@@ -184,6 +195,7 @@ export class ICalService {
           propertyId: subscription.propertyId,
           iCalUrl: subscription.property.iCalUrl,
           subscriptionStartDate: new Date(subscription.startDate),
+          subscriptionStartDay: subscription.startDate,
         },
       };
     }
@@ -219,6 +231,7 @@ export class ICalService {
           propertyId: property.id,
           iCalUrl: property.iCalUrl,
           subscriptionStartDate: new Date(activeSubscription.startDate),
+          subscriptionStartDay: activeSubscription.startDate,
         },
       };
     }
@@ -278,7 +291,10 @@ export class ICalService {
 
     if (cadenceDays === 0) return false;
 
-    return diffDays > 0 && diffDays % cadenceDays < 7;
+    // The first drain falls at the first cadence boundary. Without the old
+    // 7-day buffer, cleans can land in the subscription's first week; days 1-6
+    // must not read as "due" (0 % cadence < 7).
+    return diffDays >= cadenceDays && diffDays % cadenceDays < 7;
   }
 
   private _calculateJobDetails(
@@ -312,24 +328,27 @@ export class ICalService {
       subscriptionId: string;
       propertyId: string;
       subscriptionStartDate: Date;
+      subscriptionStartDay: string;
     },
     property: PropertyDetails,
+    now: Date,
   ) {
     // Sort events
     const sortedEvents = [...events].sort(
       (a, b) => new Date(a.start).getTime() - new Date(b.start).getTime(),
     );
 
-    // "Enforce minimum 7-day buffer before first clean."
-    const bufferDate = new Date(context.subscriptionStartDate);
-    bufferDate.setDate(bufferDate.getDate() + 7);
-    bufferDate.setHours(0, 0, 0, 0);
-
-    const filteredEvents = sortedEvents.filter((event) => {
-      const eventStartDate = new Date(event.start);
-      eventStartDate.setHours(0, 0, 0, 0);
-      return eventStartDate.getTime() >= bufferDate.getTime();
+    // HOSTED-004: gate on the Eastern clean (checkout) day, not on arrival, and
+    // never before the sync day. The next stay used for each deadline still comes
+    // from this gated list.
+    const recordedTerm = await readSubscriptionTerm(context.subscriptionId, this.db);
+    const firstCleanDay = firstCleanFloor({
+      today: toEasternDateString(now),
+      subscriptionStartDate: context.subscriptionStartDay,
+      serviceNotBefore: await readServiceNotBefore(context.subscriptionId, this.db),
     });
+    const filteredEvents = gateEventsByCleanDay(sortedEvents, firstCleanDay);
+    console.log(`First-clean gate: cleans from ${firstCleanDay}; ${filteredEvents.length} of ${sortedEvents.length} events eligible.`);
 
     // Loaded once for the whole batch rather than per generated job.
     const hotTubTimeAdditions = await loadHotTubTimeAdditions();
@@ -340,7 +359,6 @@ export class ICalService {
 
     const existingRows = await this.db.select({ uid: jobs.calendarEventUid }).from(jobs).where(eq(jobs.propertyId, context.propertyId));
     const existingKeys = new Set(existingRows.map(j => j.uid));
-    const recordedTerm = await readSubscriptionTerm(context.subscriptionId, this.db);
     const allJobsToInsert: NewJob[] = filteredEvents.flatMap((event, index) => {
       if (existingKeys.has(getEventCompositeUid(event))) return [];
       const nextEvent = filteredEvents[index + 1];
@@ -399,7 +417,7 @@ export class ICalService {
       }];
     });
 
-    const existing = filteredEvents.filter(e => existingKeys.has(getEventCompositeUid(e))).length;
+    const existing = sortedEvents.filter(e => existingKeys.has(getEventCompositeUid(e))).length;
     let totalCreated = 0;
 
     for (let i = 0; i < allJobsToInsert.length; i += BATCH_SIZE) {
