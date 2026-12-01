@@ -71,6 +71,17 @@ export function calendarDay(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
+/**
+ * Eastern calendar day of the clean that `rentalSchedule` starts for a stay: the
+ * guest's checkout day. Needs no property clock, so it never throws.
+ */
+export function rentalCleanDay(event: { end: Date; datetype?: string }): string {
+  // Recover the parser's nominal date before resolving the Florida wall clock.
+  return event.datetype === "date"
+    ? calendarDay(event.end)
+    : formatInTimeZone(event.end, EXECUTION_ZONE, "yyyy-MM-dd");
+}
+
 export function rentalSchedule(
   event: { end: Date; datetype?: string },
   next: { start: Date; datetype?: string } | undefined,
@@ -79,13 +90,9 @@ export function rentalSchedule(
     defaultCheckInTime?: string | null;
   },
 ) {
-  // Recover the parser's nominal date before resolving the Florida wall clock.
   const checkout = property.defaultCheckOutTime || "09:00:00";
   const checkin = property.defaultCheckInTime || "16:00:00";
-  const day =
-    event.datetype === "date"
-      ? calendarDay(event.end)
-      : formatInTimeZone(event.end, EXECUTION_ZONE, "yyyy-MM-dd");
+  const day = rentalCleanDay(event);
   const start =
     event.datetype === "date" ? easternInstant(day, checkout) : event.end;
   let deadline = easternInstant(day, checkin);

@@ -25,10 +25,17 @@ export async function readSubscriptionTerm(subscriptionId: string, writer: Write
   const reactivated = finance?.reactivation_terms;
   const recorded = term ?? (reactivated ? { subscriptionId, policy: STOP_AT_TERM_END, startDate: reactivated.startDate, endDate: reactivated.endDate, paymentIntentId: null } : null);
   if (!recorded) return null;
+  return { ...recorded, serviceNotBefore: await serviceNotBeforeOf(finance, writer) };
+}
+async function serviceNotBeforeOf(finance: Awaited<ReturnType<typeof financeContract>>, writer: Writer) {
   const firstService = finance ? (await entitlement(finance.entitlement_id, writer))?.purchase.serviceNotBefore : undefined;
   if (firstService !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(firstService))
     throw Error("Recorded setup period requires review before service");
-  return { ...recorded, serviceNotBefore: firstService };
+  return firstService;
+}
+/** The paid setup period's first service day, with or without a recorded term. */
+export async function readServiceNotBefore(subscriptionId: string, writer: Writer = db) {
+  return serviceNotBeforeOf(await financeContract(subscriptionId, writer), writer);
 }
 export function withinRecordedTerm(term: { startDate: string; endDate: string; serviceNotBefore?: string }, start: Date) {
   const day = toEasternDateString(start);
