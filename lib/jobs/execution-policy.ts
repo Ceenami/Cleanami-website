@@ -73,7 +73,8 @@ export function calendarDay(date: Date): string {
 
 /**
  * Eastern calendar day of the clean that `rentalSchedule` starts for a stay: the
- * guest's checkout day. Needs no property clock, so it never throws.
+ * guest's checkout day. Needs no property clock. An invalid `end` still fails
+ * the sync, as `rentalSchedule` would.
  */
 export function rentalCleanDay(event: { end: Date; datetype?: string }): string {
   // Recover the parser's nominal date before resolving the Florida wall clock.

@@ -1,5 +1,5 @@
 import "server-only";
-import { financeContract, entitlement } from "./payment/rental-credit";
+import { assertSubscriptionFinanceCompatibility, financeContract, entitlement } from "./payment/rental-credit";
 import { db, type Database } from "@/db";
 import { subscriptionTerms, subscriptions, auditEvents } from "@/db/schemas";
 import { and, eq, inArray, lt } from "drizzle-orm";
@@ -33,8 +33,10 @@ async function serviceNotBeforeOf(finance: Awaited<ReturnType<typeof financeCont
     throw Error("Recorded setup period requires review before service");
   return firstService;
 }
-/** The paid setup period's first service day, with or without a recorded term. */
+/** The paid setup period's first service day, with or without a recorded term.
+ * Fails closed when a contract exists but its readers are off. */
 export async function readServiceNotBefore(subscriptionId: string, writer: Writer = db) {
+  await assertSubscriptionFinanceCompatibility(subscriptionId, writer);
   return serviceNotBeforeOf(await financeContract(subscriptionId, writer), writer);
 }
 export function withinRecordedTerm(term: { startDate: string; endDate: string; serviceNotBefore?: string }, start: Date) {

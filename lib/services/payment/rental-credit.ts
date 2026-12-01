@@ -27,6 +27,16 @@ export async function assertFinanceCompatibility(jobId: string, writer: FinanceW
     throw new RentalFinanceError("Recorded prepaid/separate-fee contract requires compatible readers. Restore schema readiness before financial processing.");
 }
 
+/** Subscription-level twin of `assertFinanceCompatibility`: while readers are
+ * off, a recorded contract must not be read as "no prepaid setup period". */
+export async function assertSubscriptionFinanceCompatibility(subscriptionId: string, writer: FinanceWriter = db) {
+  if (rentalFinanceReady()) return;
+  const [catalog] = rows<{ present: string | null }>(await writer.execute(sql`select to_regclass('public.rental_finance_contracts')::text present`));
+  if (!catalog?.present) return;
+  if (rows(await writer.execute(sql`select subscription_id from rental_finance_contracts where subscription_id=${subscriptionId}::uuid`)).length)
+    throw new RentalFinanceError("Recorded prepaid/separate-fee contract requires compatible readers. Restore schema readiness before issuing cleans.");
+}
+
 /** Only service/pricing inputs; never access codes, customer notes or dates. */
 export function rentalScope(input: Record<string, unknown>) {
   const laundry = input.laundryService ?? "none";

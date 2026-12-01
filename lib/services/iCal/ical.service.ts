@@ -291,7 +291,10 @@ export class ICalService {
 
     if (cadenceDays === 0) return false;
 
-    return diffDays > 0 && diffDays % cadenceDays < 7;
+    // The first drain falls at the first cadence boundary. Without the old
+    // 7-day buffer, cleans can land in the subscription's first week; days 1-6
+    // must not read as "due" (0 % cadence < 7).
+    return diffDays >= cadenceDays && diffDays % cadenceDays < 7;
   }
 
   private _calculateJobDetails(
@@ -342,9 +345,7 @@ export class ICalService {
     const firstCleanDay = firstCleanFloor({
       today: toEasternDateString(now),
       subscriptionStartDate: context.subscriptionStartDay,
-      serviceNotBefore: recordedTerm
-        ? recordedTerm.serviceNotBefore
-        : await readServiceNotBefore(context.subscriptionId, this.db),
+      serviceNotBefore: await readServiceNotBefore(context.subscriptionId, this.db),
     });
     const filteredEvents = gateEventsByCleanDay(sortedEvents, firstCleanDay);
     console.log(`First-clean gate: cleans from ${firstCleanDay}; ${filteredEvents.length} of ${sortedEvents.length} events eligible.`);
@@ -416,7 +417,7 @@ export class ICalService {
       }];
     });
 
-    const existing = filteredEvents.filter(e => existingKeys.has(getEventCompositeUid(e))).length;
+    const existing = sortedEvents.filter(e => existingKeys.has(getEventCompositeUid(e))).length;
     let totalCreated = 0;
 
     for (let i = 0; i < allJobsToInsert.length; i += BATCH_SIZE) {
