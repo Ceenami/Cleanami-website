@@ -7,6 +7,7 @@ import { CustomersResponse } from "@/lib/queries/customers";
 import { createClient } from "@/lib/supabase/client";
 import { SearchBar } from "@/components/dashbboard/admin/ui/SearchBar"; 
 import { useDebounce } from "use-debounce";
+import { NewDraftCustomer } from "@/components/dashbboard/admin/portfolio/NewDraftCustomer";
 
 async function fetchCustomers({ pageParam = 1, queryKey }: { pageParam: number, queryKey: any[] }) {
   const { search } = queryKey[1] as { search: string };
@@ -64,7 +65,10 @@ export function CustomerPageClient() {
         <h1 className="text-3xl font-bold text-gray-900">
           Customer Management
         </h1>
-        <SearchBar onSearch={setSearchTerm} placeholder="Search by name, email, or phone..."/>
+        <div className="flex items-center gap-3">
+          <NewDraftCustomer />
+          <SearchBar onSearch={setSearchTerm} placeholder="Search by name, email, or phone..."/>
+        </div>
       </div>
 
       <div className="bg-white rounded-lg shadow-md overflow-hidden">

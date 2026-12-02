@@ -12,16 +12,16 @@ import { PortfolioError, priorRequest, writeAdminAudit, type PortfolioWriter } f
  * Admin-only writes; customers read their own units through the existing scoped
  * property queries and never see `location_groups`.
  */
-const LAUNDRY = ["in_unit", "off_site", "none"] as const;
-const CADENCE = ["4_weeks", "6_weeks", "2_months", "3_months", "4_months"] as const;
-const ENTRY = ["smart_lock", "lockbox", "hidden_key", "customer_present", "front_desk", "garage_code", "gate_code", "other"] as const;
+type Laundry = "in_unit" | "off_site" | "none";
+type Cadence = "4_weeks" | "6_weeks" | "2_months" | "3_months" | "4_months";
+type Entry = "smart_lock" | "lockbox" | "hidden_key" | "customer_present" | "front_desk" | "garage_code" | "gate_code" | "other";
 
 export type UnitFacts = {
   bedCount?: number | null; bathCount?: number | null; sqFt?: number | null;
-  laundryType?: (typeof LAUNDRY)[number] | null; laundryLoads?: number | null;
-  hasHotTub?: boolean; hotTubServiceLevel?: boolean; hotTubDrain?: boolean; hotTubDrainCadence?: (typeof CADENCE)[number] | null;
+  laundryType?: Laundry | null; laundryLoads?: number | null;
+  hasHotTub?: boolean; hotTubServiceLevel?: boolean; hotTubDrain?: boolean; hotTubDrainCadence?: Cadence | null;
   petsAllowed?: boolean; defaultCheckInTime?: string | null; defaultCheckOutTime?: string | null; iCalUrl?: string | null;
-  entryMethod?: (typeof ENTRY)[number] | null; entryInstructions?: string | null; parkingInstructions?: string | null;
+  entryMethod?: Entry | null; entryInstructions?: string | null; parkingInstructions?: string | null;
 };
 export type UnitLabels = { buildingLabel?: string | null; unitLabel?: string | null; externalUnitId?: string | null; locationGroupId?: string | null };
 
