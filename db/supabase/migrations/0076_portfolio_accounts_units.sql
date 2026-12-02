@@ -107,7 +107,8 @@ CREATE INDEX IF NOT EXISTS properties_location_group_idx
   ON public.properties (location_group_id) WHERE location_group_id IS NOT NULL;
 
 -- Setup status only moves forward once a unit can have work: draft/needs_details/ready
--- move freely among themselves, ready -> active (activation), active -> archived.
+-- move freely among themselves, ready -> active (activation), ready/active -> archived.
+-- A draft is deleted, not archived (no history; archived units must keep their facts).
 -- An active or archived unit never returns to draft, so a unit with jobs keeps the
 -- facts its jobs were priced on (the readiness CHECK alone would allow it).
 CREATE OR REPLACE FUNCTION public.guard_property_setup_transition()
@@ -116,7 +117,7 @@ BEGIN
   IF NEW.setup_status IS NOT DISTINCT FROM OLD.setup_status THEN RETURN NEW; END IF;
   IF (OLD.setup_status IN ('draft', 'needs_details', 'ready') AND NEW.setup_status IN ('draft', 'needs_details', 'ready'))
      OR (OLD.setup_status = 'ready' AND NEW.setup_status = 'active')
-     OR (OLD.setup_status = 'active' AND NEW.setup_status = 'archived') THEN
+     OR (OLD.setup_status IN ('ready', 'active') AND NEW.setup_status = 'archived') THEN
     RETURN NEW;
   END IF;
   RAISE EXCEPTION 'property_setup_transition_refused' USING DETAIL = format('%s -> %s', OLD.setup_status, NEW.setup_status);
