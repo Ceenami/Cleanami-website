@@ -110,6 +110,8 @@ export const properties = pgTable(
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     archivedBy: text("archived_by"),
     archivedReason: text("archived_reason"),
+    /** 0078 (3B M2, B-D9). Admin switch: forces create-all blocks for a listing on two platforms. */
+    multiPlatformListing: boolean("multi_platform_listing").default(false).notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
