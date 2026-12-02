@@ -25,6 +25,36 @@ import { PortfolioError, writeAdminAudit } from "./audit";
  */
 const OPEN_JOB = ["unassigned", "assigned"] as const;
 
+/** One rule for the preview and the archive itself: a future job is canceled only
+ * with no cleaner, no open offer and no payment; anything else needs a decision. */
+async function classifyFutureJobs(propertyId: string) {
+  const future = await db.select({ id: jobs.id, status: jobs.status, paymentIntentId: jobs.paymentIntentId, paymentStatus: jobs.paymentStatus,
+    checkInTime: jobs.checkInTime }).from(jobs)
+    .where(and(eq(jobs.propertyId, propertyId), inArray(jobs.status, [...OPEN_JOB]), gt(jobs.checkInTime, new Date())));
+  const out: { id: string; checkInTime: string | null; why: string | null }[] = [];
+  for (const job of future) {
+    const [load] = rows<{ cleaners: number; offers: number }>(await db.execute(sql`select
+      (select count(*)::int from jobs_to_cleaners where job_id=${job.id}::uuid) cleaners,
+      (select count(*)::int from assignment_offers where job_id=${job.id}::uuid and state in ('pending','accepted')) offers`));
+    const why = job.status !== "unassigned" || load.cleaners ? "a cleaner is assigned"
+      : load.offers ? "a cleaner has an open offer"
+      : job.paymentIntentId || job.paymentStatus ? "a payment exists" : null;
+    out.push({ id: job.id, checkInTime: job.checkInTime?.toISOString() ?? null, why });
+  }
+  return out;
+}
+
+/** AC-18: what archiving would do, before the admin confirms. Read-only. */
+export async function archivePreview(propertyId: string) {
+  const [unit] = await db.select({ setupStatus: properties.setupStatus }).from(properties).where(eq(properties.id, propertyId));
+  if (!unit) throw new PortfolioError("Unit not found.", 404);
+  const jobsAhead = await classifyFutureJobs(propertyId);
+  const [credit] = rows<{ n: number }>(await db.execute(sql`select count(*)::int n from prepaid_entitlements e where e.property_id=${propertyId}::uuid
+    and e.state='active' and coalesce((select sum(cents) from prepaid_entries where entitlement_id=e.id),0) > 0`));
+  return { setupStatus: unit.setupStatus, futureJobs: jobsAhead.length, willCancel: jobsAhead.filter((j) => !j.why).length,
+    needDecision: jobsAhead.filter((j) => j.why).length, unusedPrepayment: credit.n > 0 };
+}
+
 export async function archiveUnit(propertyId: string, actor: string, reason: string, requestId: string) {
   if (reason.trim().length < 5) throw new PortfolioError("Give a reason for archiving.", 400);
   // Step 1.
@@ -44,24 +74,15 @@ export async function archiveUnit(propertyId: string, actor: string, reason: str
 
   // Step 2/3. Each cancellation is its own transaction in the existing order
   // (job, then property FOR SHARE); the property lock above is already released.
-  const future = await db.select({ id: jobs.id, status: jobs.status, paymentIntentId: jobs.paymentIntentId, paymentStatus: jobs.paymentStatus,
-    checkInTime: jobs.checkInTime }).from(jobs)
-    .where(and(eq(jobs.propertyId, propertyId), inArray(jobs.status, [...OPEN_JOB]), gt(jobs.checkInTime, new Date())));
   const canceled: string[] = [];
   const review: { jobId: string; checkInTime: string | null; why: string }[] = [];
-  for (const job of future) {
-    const [load] = rows<{ cleaners: number; offers: number }>(await db.execute(sql`select
-      (select count(*)::int from jobs_to_cleaners where job_id=${job.id}::uuid) cleaners,
-      (select count(*)::int from assignment_offers where job_id=${job.id}::uuid and state in ('pending','accepted')) offers`));
-    const why = job.status !== "unassigned" || load.cleaners ? "a cleaner is assigned"
-      : load.offers ? "a cleaner has an open offer"
-      : job.paymentIntentId || job.paymentStatus ? "a payment exists" : null;
-    if (why) { review.push({ jobId: job.id, checkInTime: job.checkInTime?.toISOString() ?? null, why }); continue; }
+  for (const job of await classifyFutureJobs(propertyId)) {
+    if (job.why) { review.push({ jobId: job.id, checkInTime: job.checkInTime, why: job.why }); continue; }
     try {
       await cancelJobAsAdmin(job.id);
       canceled.push(job.id);
     } catch (error) {
-      review.push({ jobId: job.id, checkInTime: job.checkInTime?.toISOString() ?? null, why: `cancellation needs review: ${error instanceof Error ? error.message : "error"}` });
+      review.push({ jobId: job.id, checkInTime: job.checkInTime, why: `cancellation needs review: ${error instanceof Error ? error.message : "error"}` });
     }
   }
 

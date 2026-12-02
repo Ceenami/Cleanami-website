@@ -69,8 +69,12 @@ export function AdminPortfolioPanel({ customerId }: { customerId: string }) {
               <td className="space-x-2 whitespace-nowrap">
                 <Link className="text-teal-700 underline" href={`/admin/properties/${u.id}`}>Details</Link>
                 {(u.setupStatus === "active" || u.setupStatus === "ready") && (
-                  <button type="button" className="text-red-700 underline" onClick={() => {
-                    const reason = window.prompt("Why is this unit being archived? (shown in the audit log)");
+                  <button type="button" className="text-red-700 underline" onClick={async () => {
+                    // AC-18: show the counts before the admin confirms.
+                    const preview = await fetch(`/api/admin/portfolio/units/${u.id}/archive`, { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+                    if (!preview || preview.error) { setMessage(preview?.error ?? "Could not check this unit's future cleans."); return; }
+                    const warning = `This unit has ${preview.futureJobs} future clean(s): ${preview.willCancel} unassigned will be canceled (customer notified), ${preview.needDecision} need your decision afterwards.${preview.unusedPrepayment ? " Its unused prepayment will be held for review." : ""} History is kept.`;
+                    const reason = window.prompt(`${warning}\n\nWhy is this unit being archived? (shown in the audit log)`);
                     if (!reason) return;
                     void act(async () => {
                       const r = await send("POST", `/api/admin/portfolio/units/${u.id}/archive`, { reason, requestId: crypto.randomUUID() });

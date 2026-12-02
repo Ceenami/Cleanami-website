@@ -1,10 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminAuth } from "@/lib/admin-auth";
-import { archiveUnit } from "@/lib/services/portfolio/archive.service";
+import { archivePreview, archiveUnit } from "@/lib/services/portfolio/archive.service";
 import { NO_STORE, portfolioErrorResponse, requestIdSchema } from "@/lib/services/portfolio/http";
 
 type Context = { params: Promise<{ id: string }> };
+
+/** AC-18: read-only preview so the admin sees the counts before confirming. */
+export async function GET(request: NextRequest, { params }: Context) {
+  const auth = await getAdminAuth(request);
+  if (!auth.isAdmin) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
+  const { id } = await params;
+  if (!z.string().uuid().safeParse(id).success) return NextResponse.json({ error: "Invalid unit" }, { status: 400, headers: NO_STORE });
+  try { return NextResponse.json(await archivePreview(id), { headers: NO_STORE }); }
+  catch (error) { return portfolioErrorResponse(error, "GET /api/admin/portfolio/units/[id]/archive"); }
+}
 
 /** FR-A2.13. Returns the jobs it canceled and the ones left for an admin decision. */
 export async function POST(request: NextRequest, { params }: Context) {
