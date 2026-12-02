@@ -6,6 +6,7 @@ import { getSessionRole } from "@/lib/auth/server-roles";
 import { getCustomerAuth } from "@/lib/customer-auth";
 import { CustomerJobList } from "@/components/customer/CustomerJobList";
 import { toCustomerJobListItem } from "@/lib/customer/job-list";
+import { CalendarReviewPanel } from "@/components/calendar/CalendarReviewPanel";
 
 export default async function Page({
   params,
@@ -57,11 +58,15 @@ export default async function Page({
     );
 
   return (
-    <PrefetchedInfinitePage
-      queryKey={["job-oversight"]}
-      queryFn={() => getJobsWithDetails({ page: 1, limit: 10, customerId, includeRestockCounts: true })}
-    >
-      <JobOversightPageClient isAdmin={isAdmin} />
-    </PrefetchedInfinitePage>
+    <div className="space-y-6">
+      {/* 3B M2: client-only, admin-guarded API; nothing added to the SSR payload. */}
+      {isAdmin && <CalendarReviewPanel scope="admin" />}
+      <PrefetchedInfinitePage
+        queryKey={["job-oversight"]}
+        queryFn={() => getJobsWithDetails({ page: 1, limit: 10, customerId, includeRestockCounts: true })}
+      >
+        <JobOversightPageClient isAdmin={isAdmin} />
+      </PrefetchedInfinitePage>
+    </div>
   );
 }

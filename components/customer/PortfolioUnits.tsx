@@ -12,7 +12,7 @@ import { LATER_UNIT_CONSENT, RENTAL_FIRST_CLEAN_CONSENT } from "@/lib/billing/re
  * the session-scoped /api/customer/units and nothing is prefetched on the server
  * (T-06/20). Shows each unit's status and missing details; activates ready units.
  */
-type Unit = { id: string; address: string; buildingLabel: string | null; unitLabel: string | null; setupStatus: string; missing: string[]; canActivate: boolean };
+type Unit = { id: string; address: string; buildingLabel: string | null; unitLabel: string | null; setupStatus: string; missing: string[]; canActivate: boolean; syncError?: boolean };
 type Portfolio = { unitCount: number; activationKind: "first" | "later" | "review"; buildings: { buildingLabel: string | null; unitCount: number; units: Unit[] }[] };
 
 const STATUS: Record<string, string> = { draft: "Draft", needs_details: "Needs details", ready: "Ready to activate", active: "Active", archived: "Archived" };
@@ -51,6 +51,7 @@ export function PortfolioUnits() {
               <li key={u.id} className="py-2 text-sm">
                 <div className="flex justify-between gap-4"><span>{unitName(u)}</span><span className="font-medium">{STATUS[u.setupStatus] ?? u.setupStatus}</span></div>
                 {u.missing.length > 0 && <p className="text-amber-700">Missing: {u.missing.join(", ")}</p>}
+                {u.syncError && <p className="text-red-700">Sync Error: we could not read this unit&apos;s calendar. Your scheduled cleans are kept; nothing is canceled until it syncs again.</p>}
               </li>
             ))}
           </ul>

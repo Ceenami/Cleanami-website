@@ -757,21 +757,24 @@ async function run() {
     }
     assert.equal((await row(schema.properties, schema.properties.id, f.property.id)).bedCount, 4);
   });
-  await test("non-time admin edits and calendar replacement do not implicitly reconcile bookings", async () => {
+  await test("non-time admin edits do not reconcile; a live unit's calendar is replaced only through the calendar panel (3B M2)", async () => {
     const f = await seed({ defaultCheckOutTime: "12:45:00" });
     const j = await job(f, {
       jobSource: "ical",
       calendarEventUid: "not-in-calendar",
     });
     await updateProperty(f.property.id, { bedCount: 3 });
-    await updateProperty(f.property.id, {
-      iCalUrl: "https://calendar.example.invalid/replacement.ics",
-      defaultCheckOutTime: "12:45:00",
-      defaultCheckInTime: "16:00:00",
-    });
+    await assert.rejects(
+      updateProperty(f.property.id, {
+        iCalUrl: "https://calendar.example.invalid/replacement.ics",
+        defaultCheckOutTime: "12:45:00",
+        defaultCheckInTime: "16:00:00",
+      }),
+      (error) => error instanceof service.ScheduleUpdateError && /Replace calendar/.test(error.message),
+    );
     assert.equal(
       (await row(schema.properties, schema.properties.id, f.property.id)).iCalUrl,
-      "https://calendar.example.invalid/replacement.ics",
+      "https://calendar.example.invalid/fixture.ics",
     );
     assert.equal(
       +(await row(schema.jobs, schema.jobs.id, j.id)).checkInTime,
@@ -1383,48 +1386,36 @@ async function run() {
       at("2030-10-23", "11:00").toISOString(),
     );
   });
-  await test("legacy calendar cancellation still archives its job and retains schedule audit", async () => {
-    const f = await seed();
-    const [subscription] = await db
-      .insert(schema.subscriptions)
-      .values({
-        propertyId: f.property.id,
-        customerId: f.property.customerId,
-        durationMonths: 1,
-        status: "active",
-        startDate: "2030-01-01",
-        endDate: "2030-12-31",
-      })
-      .returning();
-    const j = await job(f, { subscriptionId: subscription.id });
-    await updateProperty(f.property.id, { defaultCheckOutTime: "10:00:00" });
-    const {
-      CancellationDetectionService,
-    } = require("../lib/services/cancellation-detection/cancellationDetection.service.ts");
-    await new CancellationDetectionService(db)._processSingleCancellation(
-      await row(schema.jobs, schema.jobs.id, j.id),
+  await test("a booking calendar sync moved still updates with new property times (3B M2 link key)", async () => {
+    const f = await seed({
+      defaultCheckOutTime: "12:45:00",
+      defaultCheckInTime: "17:30:00",
+    });
+    feed = ics([["moved-admin", "20301020", "20301023"]]);
+    // Calendar sync moved this reservation from 22 to 23 Oct: the frozen composite
+    // still names the 22nd; the link carries the reservation identity.
+    const j = await job(
+      f,
+      {
+        jobSource: "ical",
+        calendarEventUid: `moved-admin_${at("2030-10-22", "09:00").toISOString()}`,
+      },
+      true,
     );
-    assert.equal(await row(schema.jobs, schema.jobs.id, j.id), undefined);
-    assert.equal(
-      (
-        await row(
-          schema.jobScheduleRevisions,
-          schema.jobScheduleRevisions.jobId,
-          j.id,
-        )
-      ).source,
-      "property_defaults",
+    await db.insert(schema.calendarJobLinks).values({ jobId: j.id, propertyId: f.property.id, rawKey: "moved-admin" });
+    const response = await propertyApi.PATCH(
+      new Request("https://app.example.invalid/api", {
+        method: "PATCH",
+        body: JSON.stringify({ defaultCheckOutTime: "12:45", defaultCheckInTime: "17:30" }),
+      }),
+      { params: Promise.resolve({ id: f.property.id }) },
     );
-    assert.equal(
-      +(
-        await row(
-          schema.cancelledJobs,
-          schema.cancelledJobs.originalJobId,
-          j.id,
-        )
-      ).checkInTime,
-      +at("2030-10-23", "10:00"),
-    );
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).updatedBookings, 1);
+    const saved = await row(schema.jobs, schema.jobs.id, j.id);
+    assert.equal(+saved.checkInTime, +at("2030-10-23", "12:45"));
+    assert.equal(+saved.checkOutTime, +at("2030-10-23", "17:30"));
+    assert.equal(saved.calendarEventUid, j.calendarEventUid);
   });
   await test("a failed push remains in the private queue and retry cannot read forged notification metadata", async () => {
     const f = await seed(),

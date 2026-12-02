@@ -2,36 +2,14 @@ import { db } from "@/db";
 import { subscriptions } from "@/db/schemas/subscriptions.schema";
 import { eq } from "drizzle-orm";
 import { ICalService } from "@/lib/services/iCal/ical.service";
-import { CancellationDetectionService } from "@/lib/services/cancellation-detection/cancellationDetection.service";
 import { assertCronAuth } from "@/lib/auth/cron-auth";
 
 export async function GET(request: Request) {
   const unauthorized = assertCronAuth(request);
   if (unauthorized) return unauthorized;
 
-  console.log("=== CANCELLATION DETECTION ===");
-  const cancellationService = new CancellationDetectionService(db);
-
-  try {
-    const cancellationResult =
-      await cancellationService.detectCancellationsForAllSubscriptions();
-
-    if (cancellationResult.success) {
-      console.log(
-        `✓ Cancellation detection completed: ${cancellationResult.totalJobsCancelled} jobs cancelled across ${cancellationResult.totalSubscriptions} subscriptions`
-      );
-    } else {
-      console.error(
-        `✗ Cancellation detection failed: ${cancellationResult.message}`
-      );
-    }
-  } catch (cancellationError) {
-    console.error(
-      "Cancellation detection error (continuing with sync):",
-      cancellationError
-    );
-  }
-
+  // 3B M2: one reconcile pass per unit (PRD §8.4). The old detector, which
+  // archived and deleted jobs whose composite UID was missing (T-08), is gone.
   console.log("Starting automated calendar sync for all active subscriptions");
 
   try {
@@ -72,7 +50,7 @@ export async function GET(request: Request) {
         if (result.success) {
           results.successful++;
           console.log(
-            `✓ Synced subscription ${subscription.id}: ${result.totalSynced} jobs`
+            `✓ Synced subscription ${subscription.id}: ${result.message}`
           );
 
           // Bookings that could not become jobs are skipped so the rest of the
@@ -134,6 +112,19 @@ export async function GET(request: Request) {
     }
 
     console.log("Sync completed:", results);
+
+    // FR-A5.3/A5.4: notices for reviews not yet announced (incl. the 0079 backfill)
+    // and the T-72/T-24 admin alerts (M2-Q6). Best-effort; never blocks the run.
+    try {
+      const { alertUpcomingDiscrepancies, notifyPendingDiscrepancies } = await import(
+        "@/lib/services/calendar/discrepancy.service"
+      );
+      const announced = await notifyPendingDiscrepancies();
+      const alerted = await alertUpcomingDiscrepancies();
+      console.log(`✓ Calendar reviews: ${announced} announced, ${alerted} deadline alerts`);
+    } catch (reviewError) {
+      console.error("Calendar review notices error:", reviewError);
+    }
 
     // After the sync completes, run the in-repo assignment engine (replaces the
     // former Supabase `job-assignment-engine` edge function).

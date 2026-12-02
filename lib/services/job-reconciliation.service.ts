@@ -7,7 +7,8 @@ import { evidencePackets, jobs, payouts } from "@/db/schemas";
 import { expireStaleSwapRequests } from "@/lib/queries/cleaner-swap";
 import { notifyAdminsOfJobAlert } from "@/lib/queries/cleaner-notifications";
 import { getStartOfTodayEastern } from "@/lib/time/eastern";
-import { and, eq, inArray, isNotNull, lt } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import { rows } from "@/lib/services/assignment/priority-transitions";
 
 const STALE_STATUSES = [
   "unassigned",
@@ -144,6 +145,8 @@ export async function reconcileStaleJobs(
       await db.insert(jobOperationAudit).values({ jobId: job.id, actor: "server", operation: "reconciliation_review", identity: "service-date-passed" }).onConflictDoNothing();
       continue;
     }
+    // 3B M2 FR-A5.3: a clean under calendar review is never closed automatically.
+    if (rows(await db.execute(sql`select 1 from calendar_discrepancies where job_id=${job.id}::uuid and state in ('open','keep_requested','remove_requested')`)).length) continue;
     summary.processed += 1;
 
     const address = job.property?.address ?? "Unknown property";

@@ -10,7 +10,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
  * Functional by design (PRD scope control): tables and small forms.
  */
 type Unit = { id: string; address: string; buildingLabel: string | null; unitLabel: string | null; externalUnitId: string | null;
-  locationGroupId: string | null; setupStatus: string; missing: string[] };
+  locationGroupId: string | null; setupStatus: string; missing: string[]; syncError?: boolean };
 type Overview = { customer: { id: string; name: string; email: string; accountStatus: string; invitedAt: string | null };
   unitCount: number; buildings: { buildingLabel: string | null; units: Unit[] }[] };
 type Group = { id: string; name: string; address: string; verifiedAt: string | null };
@@ -56,7 +56,7 @@ export function AdminPortfolioPanel({ customerId }: { customerId: string }) {
           {data.buildings.flatMap((b) => b.units).map((u) => (
             <tr key={u.id} className="border-t align-top">
               <td className="py-2">{u.buildingLabel ?? "—"}</td><td>{u.unitLabel ?? "—"}</td><td>{u.address}</td>
-              <td>{STATUS[u.setupStatus] ?? u.setupStatus}</td>
+              <td>{STATUS[u.setupStatus] ?? u.setupStatus}{u.syncError && <span className="block text-red-700">Sync Error</span>}</td>
               <td className="text-amber-700">{u.missing.join(", ") || "—"}</td>
               <td>
                 <label className="sr-only" htmlFor={`grp-${u.id}`}>Location group</label>

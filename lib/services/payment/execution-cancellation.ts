@@ -25,8 +25,10 @@ import type { CancelJobResult } from "../customer-cancellation.service";
 export async function cancelExecutionJob(
   jobId: string,
   source: "customer" | "admin",
+  /** 3B M2: calendar removal names itself as the actor and tells the customer why. */
+  options?: { actor?: string; notice?: string },
 ): Promise<CancelJobResult> {
-  const financial = await cancelFinancialJob(jobId, source, `${source}-issued-cancellation`);
+  const financial = await cancelFinancialJob(jobId, source, options?.actor ?? `${source}-issued-cancellation`, options?.notice);
   if (financial) return financial;
   const context = await db.transaction(async (tx) => {
     const [job] = await tx
@@ -77,7 +79,7 @@ export async function cancelExecutionJob(
     if (!claim) {
       await tx.insert(jobOperationAudit).values({
         jobId,
-        actor: source,
+        actor: options?.actor ?? source,
         operation: "cancellation_claim",
         identity: late ? "late" : "on-time",
       });
@@ -236,7 +238,7 @@ export async function cancelExecutionJob(
         .where(eq(jobs.id, jobId));
       await tx.insert(jobOperationAudit).values({
         jobId,
-        actor: source,
+        actor: options?.actor ?? source,
         operation: "cancellation_done",
         identity: "once",
       });
@@ -258,11 +260,11 @@ export async function cancelExecutionJob(
     await sendExecutionNotice(
       jobId,
       "canceled",
-      context.late
+      [options?.notice, context.late
         ? "This was a late cancellation; the assigned cleaner will still be paid."
         : refunded
           ? "Your prepaid charge was refunded in full."
-          : "No charge applies to this on-time cancellation.",
+          : "No charge applies to this on-time cancellation."].filter(Boolean).join(" "),
     );
   return response;
 }

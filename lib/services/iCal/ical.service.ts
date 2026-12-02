@@ -1,10 +1,10 @@
 import "server-only";
-import { requireServiceableProperty } from "@/lib/properties/serviceable";
+
 import { insertIssuedJobs, PropertyChangedDuringSyncError } from "@/lib/services/job-execution-contract";
-import { fetchCalendarEvents } from "@/lib/services/iCal/fetch-calendar";
-import { activeEvents } from "@/lib/services/iCal/event-status";
 import { readServiceNotBefore, readSubscriptionTerm, withinRecordedTerm } from "@/lib/services/subscription-term.service";
 import { calendarDay, rentalSchedule } from "@/lib/jobs/execution-policy";
+import { compositeUid, type PlannedEvent } from "@/lib/calendar/events";
+import { reconcileUnitCalendar } from "@/lib/services/calendar/reconcile.service";
 import { firstCleanFloor, gateEventsByCleanDay } from "@/lib/jobs/first-clean-gate";
 import { toEasternDateString } from "@/lib/time/eastern";
 import type { Database } from "@/db";
@@ -28,7 +28,7 @@ const IANA_TIMEZONE = "America/New_York";
 const DEFAULT_CHECKOUT_TIME = "T09:00:00"; // 9:00 AM
 const BATCH_SIZE = 100;
 
-const isDateOnly = (event: VEvent): boolean => {
+const isDateOnly = (event: { datetype?: string }): boolean => {
   return event.datetype === "date";
 };
 
@@ -58,7 +58,7 @@ const createFloridaDate = (date: Date, timeStr: string): Date => {
  * Keep the legacy 09:00 anchor in calendar IDs even when a booking's start moves.
  * Cancellation detection must still recognize the same event after a time edit.
  */
-export const getEventJobStartTime = (event: VEvent): Date =>
+export const getEventJobStartTime = (event: { end: Date; datetype?: string }): Date =>
   isDateOnly(event)
     ? createFloridaDate(new Date(`${calendarDay(event.end)}T00:00:00Z`), DEFAULT_CHECKOUT_TIME)
     : event.end;
@@ -82,7 +82,8 @@ type SyncOptions = {
   now?: Date;
 };
 
-type SyncContext = {
+/** What job creation needs to know about the unit's live subscription. */
+export type CalendarSyncContext = {
   subscriptionId: string;
   propertyId: string;
   iCalUrl: string;
@@ -91,7 +92,7 @@ type SyncContext = {
   subscriptionStartDay: string;
 };
 
-type PropertyDetails = {
+export type PropertyDetails = {
   id: string;
   iCalUrl: string | null;
   defaultCheckOutTime?: string | null;
@@ -120,6 +121,11 @@ export type CalendarSyncIssue = { event: string; error: string };
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "Unknown error";
 
+/**
+ * Calendar job creation. Phase 3B M2: fetching, classification, identity, moves,
+ * removals and the feed health guard live in `lib/services/calendar/reconcile.service.ts`,
+ * which hands this class only the stays that need a new job.
+ */
 export class ICalService {
   private db: DrizzleDb;
 
@@ -127,72 +133,20 @@ export class ICalService {
     this.db = db;
   }
 
+  /** One unit's full calendar pass (fetch, health guard, moves, removals, new jobs). */
   public async syncCalendar(args: SyncInput, options: SyncOptions = {}) {
     console.log(`Starting calendar sync with args:`, args);
-
-    const contextResult = await this._getContext(args);
+    const contextResult = await this.getContext(args);
     if (!contextResult.success || !contextResult.data) {
       return { success: false, message: contextResult.message };
     }
-
-    const { subscriptionId, propertyId, iCalUrl, subscriptionStartDate, subscriptionStartDay } =
-      contextResult.data;
-
-    const fetched = await fetchCalendarEvents(iCalUrl);
-    if (!fetched.ok) {
-      console.error(`Calendar fetch failed for property ${propertyId}: ${fetched.error}`);
-      return { success: false, message: `Failed to fetch or parse calendar: ${fetched.error}` };
-    }
-    // Cancelled events neither become jobs nor shorten the previous clean's
-    // window (the next-arrival deadline).
-    const { active: events, cancelled } = activeEvents(fetched.events);
-
-    console.log(`Found ${events.length} events in the calendar (${cancelled} cancelled, ignored).`);
-    if (events.length === 0) {
-      return {
-        success: true,
-        message: "Calendar is empty, nothing to sync.",
-        totalSynced: 0,
-      };
-    }
-
-    const found = await this.db.query.properties.findFirst({
-      where: eq(schema.properties.id, propertyId),
-      with: { checklistFiles: true },
-    });
-
-    if (!found) {
-      return { success: false, message: "Property not found." };
-    }
-    // 0076: only active units get jobs (the DB guard refuses the rest). A draft or
-    // archived unit is skipped, never half-synced.
-    if (found.setupStatus !== "active") {
-      return { success: false, message: `Unit is ${found.setupStatus}; calendar not synced.` };
-    }
-    const property = requireServiceableProperty(found);
-
-    const result = await this._processAndSaveEventsInBatches(
-      events,
-      {
-        subscriptionId,
-        propertyId,
-        subscriptionStartDate,
-        subscriptionStartDay,
-      },
-      property,
-      options.now ?? new Date(),
-    );
-
-    console.log(`Sync complete. Total jobs synced: ${result.totalSynced}`);
-    if (result.issues.length > 0) {
-      console.warn(`Calendar sync for property ${propertyId} left ${result.issues.length} booking(s) for review:`, result.issues);
-    }
-    return { success: true, ...result };
+    // Static import with a call-time-only cycle (reconcile uses createJobs below).
+    return reconcileUnitCalendar({ context: contextResult.data, now: options.now ?? new Date(), trigger: "sync" });
   }
 
-  private async _getContext(
+  public async getContext(
     args: SyncInput,
-  ): Promise<{ success: boolean; data?: SyncContext; message?: string }> {
+  ): Promise<{ success: boolean; data?: CalendarSyncContext; message?: string }> {
     const { subscriptionId, propertyId } = args;
 
     if (subscriptionId) {
@@ -330,33 +284,28 @@ export class ICalService {
     });
   }
 
-  private async _processAndSaveEventsInBatches(
-    events: VEvent[],
-    context: {
-      subscriptionId: string;
-      propertyId: string;
-      subscriptionStartDate: Date;
-      subscriptionStartDay: string;
-    },
+  /**
+   * Creates jobs for stays the reconcile pass decided are new. Each stay carries its
+   * own next arrival (taken from the full classified list, §8.4.8). The first-clean
+   * gate, recorded term, staffing and checklist issue are unchanged from M0a.
+   */
+  public async createJobs(
+    events: PlannedEvent[],
+    context: CalendarSyncContext,
     property: PropertyDetails,
     now: Date,
   ) {
-    // Sort events
-    const sortedEvents = [...events].sort(
-      (a, b) => new Date(a.start).getTime() - new Date(b.start).getTime(),
-    );
-
     // HOSTED-004: gate on the Eastern clean (checkout) day, not on arrival, and
-    // never before the sync day. The next stay used for each deadline still comes
-    // from this gated list.
+    // never before the sync day.
     const recordedTerm = await readSubscriptionTerm(context.subscriptionId, this.db);
     const firstCleanDay = firstCleanFloor({
       today: toEasternDateString(now),
       subscriptionStartDate: context.subscriptionStartDay,
       serviceNotBefore: await readServiceNotBefore(context.subscriptionId, this.db),
     });
-    const filteredEvents = gateEventsByCleanDay(sortedEvents, firstCleanDay);
-    console.log(`First-clean gate: cleans from ${firstCleanDay}; ${filteredEvents.length} of ${sortedEvents.length} events eligible.`);
+    const filteredEvents = gateEventsByCleanDay(events, firstCleanDay);
+    const issues: CalendarSyncIssue[] = [];
+    if (!filteredEvents.length) return { totalCreated: 0, issues };
 
     // Loaded once for the whole batch rather than per generated job.
     const hotTubTimeAdditions = await loadHotTubTimeAdditions();
@@ -365,49 +314,23 @@ export class ICalService {
       property.checklistFiles,
     );
 
-    const existingRows = await this.db.select({ uid: jobs.calendarEventUid }).from(jobs).where(eq(jobs.propertyId, context.propertyId));
-    const existingKeys = new Set(existingRows.map(j => j.uid));
-    const issues: CalendarSyncIssue[] = [];
-    const allJobsToInsert: NewJob[] = filteredEvents.flatMap((event, index) => {
+    const allJobsToInsert: NewJob[] = filteredEvents.flatMap((event) => {
       try {
-        return this._buildJob(event, filteredEvents[index + 1], {
-          context, property, existingKeys, recordedTerm, hotTubTimeAdditions, issuedChecklist,
-        });
+        return this._buildJob(event, { context, property, recordedTerm, hotTubTimeAdditions, issuedChecklist });
       } catch (error) {
         // One unschedulable booking (e.g. a same-day turnover that leaves no
         // cleaning window) must not stop every other booking on this feed.
-        issues.push({ event: this._eventLabel(event), error: errorText(error) });
+        issues.push({ event: event.key, error: errorText(error) });
         return [];
       }
     });
 
-    const existing = sortedEvents.filter(e => existingKeys.has(getEventCompositeUid(e))).length;
     let totalCreated = 0;
-
     for (let i = 0; i < allJobsToInsert.length; i += BATCH_SIZE) {
       const batch = allJobsToInsert.slice(i, i + BATCH_SIZE);
-      console.log(`Processing batch ${Math.floor(i / BATCH_SIZE) + 1}...`);
       totalCreated += await this._insertBatch(batch, property, issues);
     }
-
-    return {
-      message: issues.length
-        ? `Created ${totalCreated} jobs; retained ${existing} existing jobs unchanged; ${issues.length} booking(s) need review.`
-        : `Created ${totalCreated} jobs; retained ${existing} existing jobs unchanged.`,
-      totalSynced: totalCreated + existing,
-      totalCreated,
-      totalExisting: existing,
-      totalFailed: issues.length,
-      issues,
-    };
-  }
-
-  private _eventLabel(event: VEvent): string {
-    try {
-      return getEventCompositeUid(event);
-    } catch {
-      return String(event.uid ?? "unknown event");
-    }
+    return { totalCreated, issues };
   }
 
   /**
@@ -445,23 +368,20 @@ export class ICalService {
   }
 
   private _buildJob(
-    event: VEvent,
-    nextEvent: VEvent | undefined,
+    event: PlannedEvent,
     {
-      context, property, existingKeys, recordedTerm, hotTubTimeAdditions, issuedChecklist,
+      context, property, recordedTerm, hotTubTimeAdditions, issuedChecklist,
     }: {
       context: { subscriptionId: string; propertyId: string; subscriptionStartDate: Date };
       property: PropertyDetails;
-      existingKeys: Set<string | null>;
       recordedTerm: Awaited<ReturnType<typeof readSubscriptionTerm>>;
       hotTubTimeAdditions: Awaited<ReturnType<typeof loadHotTubTimeAdditions>>;
       issuedChecklist: Awaited<ReturnType<typeof issuePropertyChecklist>>;
     },
   ): NewJob[] {
-    if (existingKeys.has(getEventCompositeUid(event))) return [];
     const { start: jobStartTime, deadline: jobDeadline } = rentalSchedule(
       event,
-      nextEvent,
+      event.next,
       property
     );
     if (recordedTerm && !withinRecordedTerm(recordedTerm, jobStartTime)) return [];
@@ -474,15 +394,16 @@ export class ICalService {
       hotTubTimeAdditions,
     );
 
-    // "Deduplicate jobs using (UID + end_date)"
-    const compositeUid = getEventCompositeUid(event);
+    // Legacy composite (global unique dedupe), now on the reservation key: identity
+    // for matching lives in calendar_job_links, filled by trigger with this insert.
+    const calendarEventUid = compositeUid(event.key, getEventJobStartTime(event));
 
     return [{
       subscriptionId: context.subscriptionId,
       propertyId: context.propertyId,
       checkInTime: jobStartTime,
       checkOutTime: jobDeadline,
-      calendarEventUid: compositeUid,
+      calendarEventUid,
       status: "unassigned" as const,
       // 0041 — both already default to exactly these values, so this changes
       // no behaviour. Stated explicitly because the client's document

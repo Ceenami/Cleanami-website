@@ -8,6 +8,7 @@ import {
   jobEvidenceDrafts,
   jobScheduleRevisions,
   jobScheduleNotices,
+  calendarJobLinks,
   jobs,
   jobsToCleaners,
   notifications,
@@ -16,6 +17,7 @@ import {
 import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import * as ical from "node-ical";
 import { getEventCompositeUid } from "./iCal/ical.service";
+import { eventKey } from "@/lib/calendar/events";
 import {
   normalizedPropertyTimes,
   planPropertySchedules,
@@ -127,6 +129,13 @@ async function snapshot(
     .select()
     .from(jobEvidenceDrafts)
     .where(inArray(jobEvidenceDrafts.jobId, ids));
+  // 3B M2: a job moved or re-matched by calendar sync keeps its frozen composite
+  // UID; its current reservation identity is the link's raw key.
+  const links = await database
+    .select({ jobId: calendarJobLinks.jobId, rawKey: calendarJobLinks.rawKey })
+    .from(calendarJobLinks)
+    .where(inArray(calendarJobLinks.jobId, ids));
+  const linkKey = new Map(links.map((l) => [l.jobId, l.rawKey]));
   const overridden = await database
     .select({ jobId: jobScheduleRevisions.jobId })
     .from(jobScheduleRevisions)
@@ -153,9 +162,34 @@ async function snapshot(
       .map((d) => d.jobId),
   ]);
   return {
-    candidates: rows.map((j) => ({ ...j, hasEvidence: evidence.has(j.id) })),
+    candidates: rows.map((j) => ({ ...j, hasEvidence: evidence.has(j.id), calendarKey: linkKey.get(j.id) ?? null })),
     overrides: new Set(overridden.map((r) => r.jobId)),
   };
+}
+
+/**
+ * 3B M2: lets the planner find a booking that calendar sync moved or re-matched.
+ * Its frozen composite UID no longer names the current event, so it is also looked
+ * up by its link's reservation key. Unmoved bookings resolve exactly as before.
+ */
+function aliasLinkedBookings(
+  calendar: Map<string, CalendarScheduleEntry>,
+  candidates: { calendarEventUid: string | null; calendarKey: string | null }[],
+) {
+  const byKey = new Map<string, CalendarScheduleEntry>();
+  for (const entry of calendar.values()) {
+    // calendarEntries() stores the parsed VEvent; the planner's type only names dates.
+    const { uid, recurrenceid } = entry.event as { uid?: unknown; recurrenceid?: unknown };
+    if (typeof uid !== "string") continue;
+    byKey.set(eventKey(uid.trim(), recurrenceid instanceof Date ? recurrenceid.toISOString() : ""), entry);
+  }
+  const out = new Map(calendar);
+  for (const job of candidates) {
+    if (!job.calendarEventUid || !job.calendarKey || out.has(job.calendarEventUid)) continue;
+    const entry = byKey.get(job.calendarKey);
+    if (entry) out.set(job.calendarEventUid, entry);
+  }
+  return out;
 }
 
 function token(property: Property, plan: SchedulePlan) {
@@ -192,7 +226,7 @@ export async function preparePropertySchedule(
       !current.overrides.has(j.id),
   );
   const calendar = needsFeed
-    ? await calendarEntries(property.iCalUrl)
+    ? aliasLinkedBookings(await calendarEntries(property.iCalUrl), current.candidates)
     : new Map<string, CalendarScheduleEntry>();
   let plan: SchedulePlan;
   try {
@@ -250,7 +284,7 @@ export async function savePropertySchedule(input: {
           after: prepared.after,
           jobs: current.candidates,
           overrides: current.overrides,
-          calendar: prepared.calendar,
+          calendar: aliasLinkedBookings(prepared.calendar, current.candidates),
           now,
         });
       } catch (error) {

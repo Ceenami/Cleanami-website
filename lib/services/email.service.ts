@@ -319,6 +319,34 @@ export function sendCancellationEmail(params: {
   );
 }
 
+/**
+ * 3B M2 (FR-A5.4, N-B4): one email per customer per sync listing every clean that
+ * now needs their review. Nothing is canceled or charged until it is resolved.
+ */
+export function sendCalendarReviewEmail(params: {
+  to: string;
+  name?: string;
+  items: { unit: string; when: string; reason: string }[];
+}): Promise<SendResult> {
+  return sendTransactionalEmail(
+    params.to,
+    "Calendar Discrepancy — Review Required",
+    {
+      previewText: "Some cleans no longer match your booking calendar.",
+      heading: "Calendar Discrepancy — Review Required",
+      greeting: params.name ? `Hi ${params.name},` : "Hi there,",
+      bodyLines: [
+        "These cleans no longer match your booking calendar. They stay on the schedule and nothing is canceled or charged until you review them:",
+        ...params.items.map((i) => `• ${i.unit} — ${i.when}: ${i.reason}`),
+        "Open your properties page to keep each clean or ask us to remove it.",
+      ],
+      ctaLabel: "Review cleans",
+      ctaUrl: `${APP_URL}/customer/properties`,
+    },
+    { trigger: "calendar_review" },
+  );
+}
+
 export function sendPaymentFailedEmail(params: {
   to: string;
   name?: string;

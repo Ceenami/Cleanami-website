@@ -68,7 +68,7 @@ function pricing(config = rules()) {
 }
 async function makeSchema() {
   const dialect = new PgDialect(), enums = new Map();
-  const tables = [schema.customers,schema.properties,schema.subscriptions,schema.jobs,schema.cleaners,schema.evidencePackets,schema.jobsToCleaners,schema.cancelledJobs].map(getTableConfig);
+  const tables = [schema.customers,schema.properties,schema.subscriptions,schema.jobs,schema.cleaners,schema.evidencePackets,schema.jobsToCleaners,schema.cancelledJobs,schema.calendarDiscrepancies].map(getTableConfig);
   await pg.exec("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;");
   for (const t of tables) for (const c of t.columns) if (c.enum?.enumName) enums.set(c.enum.enumName,c.enum.enumValues);
   for (const [name,values] of enums) await pg.exec(`CREATE TYPE "${name}" AS ENUM (${values.map(v => `'${v}'`).join(",")})`);
@@ -142,7 +142,6 @@ function route(config = rules(), options = {}) {
     // This legacy fixture has no recorded term; term-enrolled routes are tested separately.
     "@/lib/services/subscription-term.service": { assertSubscriptionServiceAllowed: async () => {} },
     "@/lib/stripe/get-stripe": { getStripe: () => fakeStripe },
-    "@/lib/services/cancellation-detection/cancellationDetection.service": { CancellationDetectionService: class { async detectCancellationsForAllSubscriptions() { return { success: true,totalJobsCancelled: 0,totalSubscriptions: 0 }; } } },
     "@/lib/auth/cron-auth": { assertCronAuth: () => null },
     "@/lib/billing/customer-billing": { SKIPPED_PAYMENT_INTENT_ID: "skipped" },
     "@/lib/jobs/job-notes": pure("lib/jobs/job-notes.ts"),
@@ -323,17 +322,6 @@ async function run() {
     const f=await seed({property:due}),r=route();await r.run();const before=await stored(f.job.id);
     await pg.exec(fs.readFileSync(path.join(root,"db/supabase/migrations/0054_rental_charge_receipts.sql"),"utf8"));
     assert.deepEqual(await stored(f.job.id),before);
-  });
-  await test("legacy calendar archive retains the frozen billing receipt",async()=>{
-    const f=await seed({property:due}),r=route();await r.run();const original=await stored(f.job.id);
-    const file="lib/services/cancellation-detection/cancellationDetection.service.ts";
-    const module=load(file,{...emptyImports(file),"@/db":{schema},"@/db/schemas":schema,"drizzle-orm":orm,"@/lib/services/job-execution-contract":{getExecutionContract:async()=>null}});
-    const service=new module.CancellationDetectionService(db);
-    await service._processSingleCancellation(original);
-    assert.equal(await stored(f.job.id),undefined);
-    const archived=await db.query.cancelledJobs.findFirst({where:orm.eq(schema.cancelledJobs.originalJobId,f.job.id)});
-    assert.deepEqual(archived.addonsSnapshot.rentalCharge,original.rentalCharge);
-    assert.equal(archived.addonsSnapshot.hotTubServiceLevel,"deep_clean");
   });
   await test("corrupt frozen charge fails closed",async()=>{
     const f=await seed(),r=route();

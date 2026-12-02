@@ -2,11 +2,10 @@ import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { jobs, properties, subscriptions, customers } from "@/db/schemas";
-import { eq, and, isNull, gte, lt, ne } from "drizzle-orm";
+import { eq, and, isNull, gte, lt, ne, sql } from "drizzle-orm";
 import { PricingService } from "@/lib/services/pricing.service";
 import { getStripe } from "@/lib/stripe/get-stripe";
 import { SERVICE_UNAVAILABLE } from "@/lib/env/messages";
-import { CancellationDetectionService } from "@/lib/services/cancellation-detection/cancellationDetection.service";
 import { sendPaymentFailedEmail } from "@/lib/services/email.service";
 import { assertCronAuth } from "@/lib/auth/cron-auth";
 import { rentalQuoteRefusal } from "@/lib/pricing/rental-quote-refusal";
@@ -38,28 +37,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: SERVICE_UNAVAILABLE }, { status: 503 });
   }
 
-  console.log("=== CANCELLATION DETECTION ===");
-  const cancellationService = new CancellationDetectionService(db);
-
-  try {
-    const cancellationResult =
-      await cancellationService.detectCancellationsForAllSubscriptions();
-
-    if (cancellationResult.success) {
-      console.log(
-        `✓ Cancellation detection completed: ${cancellationResult.totalJobsCancelled} jobs cancelled across ${cancellationResult.totalSubscriptions} subscriptions`
-      );
-    } else {
-      console.error(
-        `✗ Cancellation detection failed: ${cancellationResult.message}`
-      );
-    }
-  } catch (cancellationError) {
-    console.error(
-      "Cancellation detection error (continuing with sync):",
-      cancellationError
-    );
-  }
+  // 3B M2: calendar removals are handled only by the sync reconcile pass
+  // (cancel-not-delete, reviews). Pre-authorize no longer runs detection (T-08).
 
   const now = new Date();
   const tomorrowStart = new Date(now);
@@ -108,7 +87,9 @@ export async function POST(req: NextRequest) {
           isNull(jobs.paymentIntentId),
           isNull(jobs.paymentStatus),
           ne(jobs.status, "canceled"),
-          eq(subscriptions.status, "active")
+          eq(subscriptions.status, "active"),
+          // FR-A5.3: a clean under calendar review is never pre-authorized.
+          sql`not exists (select 1 from calendar_discrepancies d where d.job_id = ${jobs.id} and d.state in ('open','keep_requested','remove_requested'))`
         )
       );
 

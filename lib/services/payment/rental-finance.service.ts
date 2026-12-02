@@ -162,7 +162,7 @@ export async function applyRentalCompletion(tx: FinanceTx, jobId: string, expect
 
 /** Cancellation and worker obligations commit before collection. Provider
  * failure never undoes cancellation or silently removes agreed cleaner pay. */
-export async function cancelFinancialJob(jobId: string, source: "customer" | "admin", actor: string): Promise<CancelJobResult | null> {
+export async function cancelFinancialJob(jobId: string, source: "customer" | "admin", actor: string, noticeLine?: string): Promise<CancelJobResult | null> {
   const f = await ensureJobFinance(jobId); if (!f) return null;
   // Contracts are append-only, so the policy read here cannot change below.
   const prepaid = !!(await financeContract(f.subscription_id))?.entitlement_id;
@@ -207,7 +207,7 @@ export async function cancelFinancialJob(jobId: string, source: "customer" | "ad
     // from canceled status; no timer may now turn standby into working pay.
     await tx.execute(sql`update assignment_offers set state='revoked',revoked_at=clock_timestamp(),reason='job_canceled' where job_id=${jobId}::uuid and state in('pending','accepted')`);
     await financeNotice(tx, `cancel:${jobId}`, f.customer_id, jobId, late ? "Clean late canceled" : "Clean canceled",
-      [late ? `Late-cancellation fee assessed: $${(f.quote.chargeAmountCents / 100).toFixed(2)}. See the job portal for its current collection, waiver or refund status.` : "No late-cancellation fee.",
+      [...(noticeLine ? [noticeLine] : []), late ? `Late-cancellation fee assessed: $${(f.quote.chargeAmountCents / 100).toFixed(2)}. See the job portal for its current collection, waiver or refund status.` : "No late-cancellation fee.",
         ...(contract.entitlement_id ? ["Your unused first-clean prepayment remains available for this property."] : []), "The clean was canceled, not completed."]);
     return { late, count: paid.length, already: false };
   });

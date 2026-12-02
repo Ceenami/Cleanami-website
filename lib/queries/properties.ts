@@ -405,6 +405,10 @@ export async function updateProperty(
   // older builds. Comparing only the defaults made a successful re-save a no-op.
   // A calendar URL replacement must still be saved separately before reconciling.
   const calendarChanged = input.iCalUrl !== undefined && input.iCalUrl !== existing.iCalUrl;
+  // 3B M2 (FR-A5.1): a live unit's calendar changes only through the calendar panel,
+  // which previews the change and reconciles its bookings (reviews, never silent cancels).
+  if (calendarChanged && existing.setupStatus === 'active' && existing.iCalUrl)
+    throw new ScheduleUpdateError('Use "Replace calendar" on this unit so its upcoming cleans are reconciled with the new calendar.');
   const savesRentalTimes = existing.serviceType === 'vacation_rental_subscription'
     && (input.defaultCheckOutTime !== undefined || input.defaultCheckInTime !== undefined);
   if (propertyTimesChanged(existing, after) || (savesRentalTimes && !calendarChanged)) {
