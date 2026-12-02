@@ -14,6 +14,8 @@ DO $$ BEGIN
   END IF;
 END $$;
 DROP TRIGGER IF EXISTS guard_job_property_setup ON public.jobs;
+DROP TRIGGER IF EXISTS guard_property_setup_transition ON public.properties;
+DROP FUNCTION IF EXISTS public.guard_property_setup_transition();
 DROP FUNCTION IF EXISTS public.guard_job_property_setup();
 DROP TRIGGER IF EXISTS protect_admin_audit_log ON public.admin_audit_log;
 DROP FUNCTION IF EXISTS public.protect_admin_audit_log();

@@ -106,6 +106,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS properties_customer_external_unit_id
 CREATE INDEX IF NOT EXISTS properties_location_group_idx
   ON public.properties (location_group_id) WHERE location_group_id IS NOT NULL;
 
+-- Setup status only moves forward once a unit can have work: draft/needs_details/ready
+-- move freely among themselves, ready -> active (activation), active -> archived.
+-- An active or archived unit never returns to draft, so a unit with jobs keeps the
+-- facts its jobs were priced on (the readiness CHECK alone would allow it).
+CREATE OR REPLACE FUNCTION public.guard_property_setup_transition()
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+BEGIN
+  IF NEW.setup_status IS NOT DISTINCT FROM OLD.setup_status THEN RETURN NEW; END IF;
+  IF (OLD.setup_status IN ('draft', 'needs_details', 'ready') AND NEW.setup_status IN ('draft', 'needs_details', 'ready'))
+     OR (OLD.setup_status = 'ready' AND NEW.setup_status = 'active')
+     OR (OLD.setup_status = 'active' AND NEW.setup_status = 'archived') THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'property_setup_transition_refused' USING DETAIL = format('%s -> %s', OLD.setup_status, NEW.setup_status);
+END $$;
+REVOKE ALL ON FUNCTION public.guard_property_setup_transition() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS guard_property_setup_transition ON public.properties;
+CREATE TRIGGER guard_property_setup_transition BEFORE UPDATE OF setup_status ON public.properties
+FOR EACH ROW EXECUTE FUNCTION public.guard_property_setup_transition();
+
 -- 4. Append-only admin audit (AF-09; PRD moved this from 0081 to 0076, v1.2).
 CREATE TABLE IF NOT EXISTS public.admin_audit_log (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -165,6 +185,7 @@ FOR EACH ROW EXECUTE FUNCTION public.guard_job_property_setup();
 DO $$ BEGIN
   IF to_regclass('public.location_groups') IS NULL OR to_regclass('public.admin_audit_log') IS NULL
      OR NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'guard_job_property_setup' AND tgrelid = 'public.jobs'::regclass)
+     OR NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'guard_property_setup_transition' AND tgrelid = 'public.properties'::regclass)
      OR NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'protect_admin_audit_log' AND tgrelid = 'public.admin_audit_log'::regclass) THEN
     RAISE EXCEPTION '0076 post: objects missing';
   END IF;
