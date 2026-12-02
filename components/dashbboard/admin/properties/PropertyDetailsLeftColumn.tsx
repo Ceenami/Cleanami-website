@@ -68,7 +68,7 @@ export default function PropertyDetailsLeftColumn({
         <p className="text-sm">
           Laundry Type:{" "}
           <span className="font-semibold capitalize">
-            {property.laundryType.replace("_", "-")}
+            {property.laundryType?.replace("_", "-") ?? "Not set"}
           </span>
         </p>
         {/* Loads are a direct multiplier on the price, so they belong on the

@@ -1,4 +1,5 @@
 import "server-only";
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { cancelFinancialJob } from "./payment/rental-finance.service";
 import { readConditionReview } from "@/lib/booking/condition-review";
 import { getExecutionContract } from "./job-execution-contract";
@@ -350,7 +351,7 @@ async function finalizeJobCancellation(
   if (lateCancel && job.serviceType === "vacation_rental_subscription" &&
       !job.paymentIntentId && !readRentalCharge(job.rentalCharge) && job.property &&
       !job.property.customer?.skipPayment && job.jobSource !== "manual") {
-    const input = rentalJobPricingInput(job.property, subscriptionMonths,
+    const input = rentalJobPricingInput(requireServiceableProperty(job.property), subscriptionMonths,
       job.addonsSnapshot as Parameters<typeof rentalJobPricingInput>[2]);
     const price = await pricingService.calculatePrice(input);
     const refusal = rentalQuoteRefusal(price, input);
@@ -439,10 +440,12 @@ async function performJobCancellation(
       residentialPayTerms?: unknown;
     }[];
     property: {
-      bedCount: number;
-      bathCount: string | number;
+      // Nullable since 0076 (draft units); a job's unit is always complete, and
+      // the one pricing read below narrows it.
+      bedCount: number | null;
+      bathCount: string | number | null;
       sqFt: number | null;
-      laundryType: string;
+      laundryType: string | null;
       laundryLoads: number | null;
       hasHotTub: boolean;
       hotTubServiceLevel: boolean;
@@ -499,7 +502,7 @@ async function performJobCancellation(
     customerCharged = await chargeCustomerForLateCancel(
       job.id,
       job,
-      job.property,
+      requireServiceableProperty(job.property),
       job.property.customer?.stripeCustomerId ?? null,
       job.property.customer?.skipPayment ?? false,
       subscriptionMonths,

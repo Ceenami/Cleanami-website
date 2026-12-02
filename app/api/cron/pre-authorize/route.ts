@@ -1,3 +1,4 @@
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { jobs, properties, subscriptions, customers } from "@/db/schemas";
@@ -143,7 +144,7 @@ export async function POST(req: NextRequest) {
         let charge = readRentalCharge(job.rentalCharge);
         if (!charge) {
           const pricingInput = rentalJobPricingInput(
-            job.propertyData, job.subscriptionMonths, job.addonsSnapshot,
+            requireServiceableProperty(job.propertyData), job.subscriptionMonths, job.addonsSnapshot,
           );
           const priceDetails = await pricingService.calculatePrice(pricingInput);
           const refusal = rentalQuoteRefusal(priceDetails, pricingInput);

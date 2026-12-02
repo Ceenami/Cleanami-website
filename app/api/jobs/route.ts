@@ -1,3 +1,4 @@
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { insertIssuedJobs } from "@/lib/services/job-execution-contract";
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
@@ -230,13 +231,22 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const property = await db.query.properties.findFirst({
+  const found = await db.query.properties.findFirst({
     where: eq(properties.id, propertyId),
     with: { checklistFiles: true },
   });
-  if (!property) {
+  if (!found) {
     return NextResponse.json({ error: "Property not found." }, { status: 404 });
   }
+  // 0076: only active units may have jobs (the DB guard refuses the rest); say so
+  // before pricing instead of failing at insert.
+  if (found.setupStatus !== "active") {
+    return NextResponse.json(
+      { error: `This unit is ${found.setupStatus.replace("_", " ")}. Only active units can have jobs.` },
+      { status: 409 },
+    );
+  }
+  const property = requireServiceableProperty(found);
 
   // From the property, never from the request. What kind of clean this is is
   // a fact about the home; a reclean of a rental turnover is still a rental

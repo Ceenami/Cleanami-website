@@ -1,4 +1,5 @@
 import "server-only";
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { notificationWorkflowCutoff } from "./notifications/workflow-settings";
 import { bookingConditionReview } from "@/lib/booking/condition-review";
 import { createHash } from "node:crypto";
@@ -1035,7 +1036,7 @@ export async function completeResidentialBooking(
           addonsSnapshot,
           checklistSnapshot: createChecklistSnapshot(
             {
-              ...property,
+              ...requireServiceableProperty(property),
               useDefaultChecklist: true,
               serviceType: "residential_one_time",
               cleaningLevel: form.cleaningLevel,

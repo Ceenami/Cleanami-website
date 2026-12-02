@@ -1,4 +1,5 @@
 import "server-only";
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { getExecutionContract } from "./job-execution-contract";
 
 import { db } from "@/db";
@@ -64,8 +65,8 @@ export async function recalculateJobStaffing(options?: {
     // Residential terms are issued once (including legacy prepaid terms).
     // This rental recalculation path cannot rewrite residential history.
     if (row.serviceType === "residential_one_time") continue;
-    const property = row.property;
-    if (!property) continue;
+    if (!row.property) continue;
+    const property = requireServiceableProperty(row.property);
 
     const checkInTime = row.checkInTime ?? row.createdAt;
     const subscriptionStart =

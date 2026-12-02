@@ -1,4 +1,5 @@
 import "server-only";
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { insertIssuedJobs, PropertyChangedDuringSyncError } from "@/lib/services/job-execution-contract";
 import { fetchCalendarEvents } from "@/lib/services/iCal/fetch-calendar";
 import { activeEvents } from "@/lib/services/iCal/event-status";
@@ -155,14 +156,20 @@ export class ICalService {
       };
     }
 
-    const property = await this.db.query.properties.findFirst({
+    const found = await this.db.query.properties.findFirst({
       where: eq(schema.properties.id, propertyId),
       with: { checklistFiles: true },
     });
 
-    if (!property) {
+    if (!found) {
       return { success: false, message: "Property not found." };
     }
+    // 0076: only active units get jobs (the DB guard refuses the rest). A draft or
+    // archived unit is skipped, never half-synced.
+    if (found.setupStatus !== "active") {
+      return { success: false, message: `Unit is ${found.setupStatus}; calendar not synced.` };
+    }
+    const property = requireServiceableProperty(found);
 
     const result = await this._processAndSaveEventsInBatches(
       events,

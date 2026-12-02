@@ -28,7 +28,9 @@ function emptyImports(file) {
   // empty. New enrolled-credit paths have their own actual SQL/service suite.
   const disabledFinance = { prepareFinancialJob: async()=>false, isFinancialJob:async()=>false, cancelFinancialJob:async()=>null, jobFinance:async()=>null };
   const adapters = { '@/lib/services/payment/rental-finance.service':disabledFinance, './payment/rental-finance.service':disabledFinance,
-    '@/lib/services/payment/rental-finance-reconciliation':{reconcileRentalFinancialPayment:async()=>false} };
+    '@/lib/services/payment/rental-finance-reconciliation':{reconcileRentalFinancialPayment:async()=>false},
+    // 3B M1: real pure narrowing helper, not a stub.
+    '@/lib/properties/serviceable': pure('lib/properties/serviceable.ts') };
   return Object.fromEntries([...fs.readFileSync(path.join(tree, file), "utf8").matchAll(/from\s+["']([^"']+)["']/g)].map(m => [m[1], adapters[m[1]] ?? {}]));
 }
 function load(file, mocks, append = "") {

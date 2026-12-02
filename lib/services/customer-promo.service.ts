@@ -1,4 +1,5 @@
 import "server-only";
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { jobFinance } from "./payment/rental-finance.service";
 
 import { db } from "@/db";
@@ -127,7 +128,7 @@ export async function applyPromoCodeToJob(
   // cron will use when it actually charges this clean.
   let previewAmountCents: number;
   try {
-    const pricingInput = rentalJobPricingInput(job.property, job.subscriptionMonths, job.addonsSnapshot);
+    const pricingInput = rentalJobPricingInput(requireServiceableProperty(job.property), job.subscriptionMonths, job.addonsSnapshot);
     const priceDetails = await pricingService.calculatePrice(pricingInput);
     const refusal = rentalQuoteRefusal(priceDetails, pricingInput);
     if (refusal) throw new PromoActionError(refusal);

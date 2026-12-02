@@ -30,6 +30,7 @@ import {
   recordPromoRedemption,
   resolvePromoCodeForAmount,
 } from "@/lib/services/promo-code.service";
+import { requireServiceableProperty, type Serviceable } from "@/lib/properties/serviceable";
 import { fromZonedTime } from "date-fns-tz";
 import { and, eq, ne } from "drizzle-orm";
 import { issuePropertyChecklist } from "@/lib/services/property-checklists";
@@ -99,9 +100,9 @@ export type BookOneOffResult =
       status?: number;
     };
 
-type PricedProperty = NonNullable<
+type PricedProperty = Serviceable<NonNullable<
   Awaited<ReturnType<typeof db.query.properties.findFirst>>
->;
+>>;
 
 /** Price a single clean with the shared pricing engine. */
 async function priceOneOffCents(
@@ -210,14 +211,21 @@ async function priceOneOffCents(
   return { ok: true, amountCents };
 }
 
+const UNIT_NOT_ACTIVE = "This unit isn't active yet. Finish its details and activation before booking a clean.";
+
+/** Owner-scoped, and only units that may have jobs (0076: `active`). Draft,
+ * needs-details, ready and archived units are refused before any quote. */
 async function loadOwnedProperty(customerId: string, propertyId: string) {
-  return db.query.properties.findFirst({
+  const property = await db.query.properties.findFirst({
     where: and(
       eq(properties.id, propertyId),
       eq(properties.customerId, customerId),
     ),
     with: { checklistFiles: true },
   });
+  if (!property) return { ok: false as const, error: "Property not found." };
+  if (property.setupStatus !== "active") return { ok: false as const, error: UNIT_NOT_ACTIVE };
+  return { ok: true as const, property: requireServiceableProperty(property) };
 }
 
 /** Dynamic selected-scope preview; owner-scoped, explicit public allowlist. */
@@ -225,8 +233,10 @@ export async function quoteResidentialOneOff(
   customerId: string,
   input: BookOneOffInput,
 ) {
-  const property = await loadOwnedProperty(customerId, input.propertyId);
-  if (!property || property.serviceType !== "residential_one_time")
+  const owned = await loadOwnedProperty(customerId, input.propertyId);
+  if (!owned.ok) return { refused: true, message: owned.error };
+  const { property } = owned;
+  if (property.serviceType !== "residential_one_time")
     return { refused: true, message: "Property not found." };
   const priced = await priceOneOffCents(property, input.cleaningLevel, input);
   return priced.ok && priced.residentialTerms
@@ -259,8 +269,9 @@ export async function previewOneOffPromoCode(
     "pricingVersion" | "hotTub" | "inUnitLaundryLoads" | "purpose"
   >,
 ): Promise<OneOffPromoPreview> {
-  const property = await loadOwnedProperty(customerId, propertyId);
-  if (!property) return { valid: false, message: "Property not found." };
+  const owned = await loadOwnedProperty(customerId, propertyId);
+  if (!owned.ok) return { valid: false, message: owned.error };
+  const { property } = owned;
 
   const priced = await priceOneOffCents(property, cleaningLevel, scope);
   if (!priced.ok) return { valid: false, message: priced.error };
@@ -299,8 +310,9 @@ export async function bookOneOffClean(
   customerId: string,
   input: BookOneOffInput,
 ): Promise<BookOneOffResult> {
-  const property = await loadOwnedProperty(customerId, input.propertyId);
-  if (!property) return { success: false, error: "Property not found." };
+  const owned = await loadOwnedProperty(customerId, input.propertyId);
+  if (!owned.ok) return { success: false, error: owned.error };
+  const { property } = owned;
   if (!conditionReviewIssue(input)) return { success: false, error: "Describe the property's condition." };
   const conditionReview = bookingConditionReview(input);
   if (conditionReview && property.serviceType !== "residential_one_time")

@@ -1,5 +1,6 @@
 // lib/queries/jobs.ts
 import "server-only";
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { financialCancellationKinds } from "@/lib/services/payment/rental-finance-labels";
 import { financeContract } from "@/lib/services/payment/rental-credit";
 import { jobFinance } from "@/lib/services/payment/rental-finance.service";
@@ -384,7 +385,7 @@ export async function getJobDetails(jobId: string) {
   // per room.
   const evidencePacket = await signEvidencePacket(
     job.evidencePacket,
-    job.property,
+    job.property ? requireServiceableProperty(job.property) : job.property,
     isChecklistSnapshot(job.checklistSnapshot)
       ? job.checklistSnapshot.photoRequirements
       : undefined,

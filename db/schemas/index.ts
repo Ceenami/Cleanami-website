@@ -47,6 +47,7 @@ export * from "./processedStripeEvents.schema";
 export * from "./residentialCheckouts.schema";
 export * from "./moneyRecovery.schema";
 export * from "./rentalFinance.schema";
+export * from "./portfolio.schema";
 
 export * from "./jobExecution.schema";
 export * from "./evidencePhases.schema";

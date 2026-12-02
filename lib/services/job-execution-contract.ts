@@ -1,4 +1,5 @@
 import "server-only";
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { effectiveChecklist } from "./effective-checklist";
 import { enrollBeforeRequirements } from "./before-requirements.service";
 import { db, type Database } from "@/db";
@@ -66,11 +67,12 @@ export async function insertIssuedJobs(
     for (const job of inserted) {
       if (!job.propertyId || !job.checkInTime || !job.checkOutTime)
         throw Error("New execution job requires a property and planned window");
-      const property = await tx.query.properties.findFirst({
+      const found = await tx.query.properties.findFirst({
         where: eq(properties.id, job.propertyId),
         with: { checklistFiles: true },
       });
-      if (!property) throw Error("New execution property is missing");
+      if (!found) throw Error("New execution property is missing");
+      const property = requireServiceableProperty(found);
       const snapshot = isChecklistSnapshot(job.checklistSnapshot)
         ? job.checklistSnapshot
         : createChecklistSnapshot(property, property.checklistFiles);

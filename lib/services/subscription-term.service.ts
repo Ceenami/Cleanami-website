@@ -28,7 +28,9 @@ export async function readSubscriptionTerm(subscriptionId: string, writer: Write
   return { ...recorded, serviceNotBefore: await serviceNotBeforeOf(finance, writer) };
 }
 async function serviceNotBeforeOf(finance: Awaited<ReturnType<typeof financeContract>>, writer: Writer) {
-  const firstService = finance ? (await entitlement(finance.entitlement_id, writer))?.purchase.serviceNotBefore : undefined;
+  // A saved-card (no-prepayment) contract has no paid setup period: its first clean
+  // follows the term start like any subscription (3B FR-A2.10, owner 2 Dec).
+  const firstService = finance?.entitlement_id ? (await entitlement(finance.entitlement_id, writer))?.purchase.serviceNotBefore : undefined;
   if (firstService !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(firstService))
     throw Error("Recorded setup period requires review before service");
   return firstService;

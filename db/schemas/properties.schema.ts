@@ -22,12 +22,12 @@ export const properties = pgTable(
       .references(() => customers.id, { onDelete: "cascade" }),
     address: text("address").notNull(),
     sqFt: integer("sq_ft"),
-    bedCount: integer("bed_count").notNull(),
-    bathCount: numeric("bath_count", { precision: 3, scale: 1 }).notNull(),
+    bedCount: integer("bed_count"),
+    bathCount: numeric("bath_count", { precision: 3, scale: 1 }),
     hasHotTub: boolean("has_hot_tub").default(false).notNull(),
     laundryType: varchar("laundry_type", {
       enum: ["in_unit", "off_site", "none"],
-    }).notNull(),
+    }),
     laundryLoads: integer("laundry_loads"),
     hotTubServiceLevel: boolean("hot_tub_service").default(false).notNull(),
     hotTubDrain: boolean("needs_drain").default(false).notNull(),
@@ -96,6 +96,20 @@ export const properties = pgTable(
      * the Heavy-condition question was dropped.
      */
     specialInstructions: text("special_instructions"),
+    /**
+     * 0076 (3B M1). A unit is an ordinary property (B-D1); these are null for single
+     * houses. Only `active` units may have jobs (DB guard `guard_job_property_setup`);
+     * only `draft`/`needs_details` may lack beds, baths or laundry type (CHECK
+     * `properties_ready_fields_check`). Use `requireServiceableProperty` before pricing.
+     */
+    locationGroupId: uuid("location_group_id"),
+    buildingLabel: text("building_label"),
+    unitLabel: text("unit_label"),
+    externalUnitId: text("external_unit_id"),
+    setupStatus: text("setup_status", { enum: ["draft", "needs_details", "ready", "active", "archived"] }).default("active").notNull(),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    archivedBy: text("archived_by"),
+    archivedReason: text("archived_reason"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
