@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "@/db";
 import { adminAuditLog, type AdminAuditEntry } from "@/db/schemas";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 export type PortfolioWriter = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -19,6 +19,12 @@ export class PortfolioError extends Error {
  */
 export async function writeAdminAudit(writer: PortfolioWriter, entry: AdminAuditEntry) {
   await writer.insert(adminAuditLog).values(entry).onConflictDoNothing({ target: adminAuditLog.requestId });
+}
+
+/** Serialize concurrent requests with the same ID (double click, client retry) for
+ * the rest of the transaction, so the replay check below sees the first one's row. */
+export async function lockRequest(writer: PortfolioWriter, requestId: string) {
+  await writer.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`portfolio-request:${requestId}`}, 0))`);
 }
 
 /** The audit row of an already-processed request, if any (idempotent retries). */

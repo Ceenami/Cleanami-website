@@ -4,7 +4,7 @@ import { customers, locationGroups, properties } from "@/db/schemas";
 import { and, eq, sql } from "drizzle-orm";
 import { geocodeAddressResult } from "@/lib/services/google-maps/geocoding";
 import { preActiveStatus, unitReadiness, type ReadinessInput } from "@/lib/properties/readiness";
-import { PortfolioError, priorRequest, writeAdminAudit, type PortfolioWriter } from "./audit";
+import { lockRequest, PortfolioError, priorRequest, writeAdminAudit, type PortfolioWriter } from "./audit";
 
 /**
  * Phase 3B M1 units and location groups (PRD FR-A2.5-A2.8, FR-A2.12; D01.1b,
@@ -95,6 +95,9 @@ export async function createUnit(customerId: string, input: { address: string } 
   const coordinates = geocode.status === "ok" ? geocode.coordinates : null;
   try {
     return await db.transaction(async (tx) => {
+      await lockRequest(tx, requestId);
+      const replay = await priorRequest(tx, requestId);
+      if (replay) return { propertyId: replay.entityId, created: false as const };
       const [owner] = await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, customerId));
       if (!owner) throw new PortfolioError("Customer not found.", 404);
       if (input.locationGroupId) await assertLiveGroup(tx, input.locationGroupId);

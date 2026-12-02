@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { customers } from "@/db/schemas";
 import { eq, sql } from "drizzle-orm";
 import { inviteCustomerToPortalAfterPayment } from "@/lib/services/auth/customer-account.service";
-import { PortfolioError, priorRequest, writeAdminAudit } from "./audit";
+import { lockRequest, PortfolioError, priorRequest, writeAdminAudit } from "./audit";
 
 /**
  * Phase 3B M1 accounts (PRD FR-A2.1-A2.3; N-A2, S23 §01).
@@ -29,6 +29,7 @@ export async function createDraftCustomer(
   const name = input.name.trim();
   if (!name || !email.includes("@")) throw new PortfolioError("Enter a name and a valid email.", 400);
   return db.transaction(async (tx) => {
+    await lockRequest(tx, requestId);
     const prior = await priorRequest(tx, requestId);
     if (prior) {
       if (prior.entity !== "customer" || prior.action !== "create_draft") throw new PortfolioError("This request ID was used for something else.", 409);
