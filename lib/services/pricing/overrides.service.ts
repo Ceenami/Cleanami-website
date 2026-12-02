@@ -71,6 +71,13 @@ function translate(error: unknown): never {
   throw error;
 }
 
+/** A replayed request ID must carry the same change; otherwise refuse (never report another row as saved). */
+function sameRequest(saved: unknown[], asked: unknown[]) {
+  const norm = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : v ?? null);
+  if (saved.some((v, i) => norm(v) !== norm(asked[i])))
+    throw new PortfolioError("This request ID was used for something else.", 409);
+}
+
 const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 async function unitFor(propertyId: string) {
@@ -164,8 +171,12 @@ export async function createPriceOverride(actor: AdminActor, input: PriceOverrid
   try {
     return await db.transaction(async (tx) => {
       await lockRequest(tx, requestId);
-      const [prior] = list(await tx.execute(sql`select id from price_overrides where request_id = ${requestId}`));
-      if (prior) return { id: String(prior.id), replayed: true, preview };
+      const [prior] = list(await tx.execute(sql`select id, property_id, job_id, component, amount_cents from price_overrides where request_id = ${requestId}`));
+      if (prior) {
+        sameRequest([prior.property_id, prior.job_id, prior.component, Number(prior.amount_cents)],
+          [input.propertyId, input.jobId, input.component, input.amountCents]);
+        return { id: String(prior.id), replayed: true, preview };
+      }
       const [saved] = list(await tx.execute(sql`insert into price_overrides
           (scope, property_id, job_id, component, amount_cents, reason, effective_from, source, created_by, created_by_user_id, request_id)
         values (${input.jobId ? "job" : "property"}, ${input.propertyId}::uuid, ${input.jobId}::uuid, ${input.component},
@@ -224,17 +235,17 @@ export async function previewPayOverride(input: PayOverrideInput) {
     if (Number(c.hourly_rate_cents) > 0) rateCents = Number(c.hourly_rate_cents);
   }
   let hours: number | null = null;
-  let workers = 1;
   let priceCents: number | null;
   let priceSource: string;
-  let workingRates: number[] = [];
+  // Working cleaners already on the clean, at their frozen rates (the rate the
+  // assignment trigger compares against). None yet: one cleaner at the chosen rate.
+  let workersOnJob: { cleanerId: string | null; rateCents: number }[] = [];
   if (input.jobId) {
     const job = await jobFor(input.propertyId, input.jobId);
     hours = Number(job.expectedHours ?? 0);
     const assigned = list(await db.execute(sql`select cleaner_id, frozen_hourly_rate_cents from jobs_to_cleaners
       where job_id = ${input.jobId}::uuid and role::text in ('primary','laundry_lead')`));
-    workers = Math.max(1, assigned.length);
-    workingRates = assigned.map((a) => Number(a.frozen_hourly_rate_cents) || DEFAULT_HOURLY_RATE_CENTS);
+    workersOnJob = assigned.map((a) => ({ cleanerId: String(a.cleaner_id), rateCents: Number(a.frozen_hourly_rate_cents) || DEFAULT_HOURLY_RATE_CENTS }));
     const frozen = readRentalCharge(job.rentalCharge);
     if (frozen) { priceCents = frozen.chargeAmountCents; priceSource = "frozen receipt"; }
     else {
@@ -248,18 +259,35 @@ export async function previewPayOverride(input: PayOverrideInput) {
     priceCents = priced.resolved && !priced.refusal ? priced.resolved.amountCents : null;
     priceSource = "per-clean price today";
   }
-  const pay = (override: number | null) => computeCleanerPay({ expectedHours: hours ?? 0, hourlyRateCents: rateCents, role: "primary", payOverrideCents: override });
-  const engineCents = hours == null ? null : Math.round(pay(null).basePay * 100);
-  const overrideCents = Math.round(pay(input.amountCents).basePay * 100);
+  if (!workersOnJob.length) workersOnJob = [{ cleanerId: input.cleanerId, rateCents }];
+  const pay = (override: number | null, rate: number) =>
+    Math.round(computeCleanerPay({ expectedHours: hours ?? 0, hourlyRateCents: rate, role: "primary", payOverrideCents: override }).basePay * 100);
+  const overrideCents = pay(input.amountCents, rateCents);
+  // The override reaches every working cleaner, or only the chosen one.
+  const rows = workersOnJob.map((w) => {
+    const applies = !input.cleanerId || w.cleanerId === input.cleanerId || w.cleanerId === null;
+    const engine = hours == null ? null : pay(null, w.rateCents);
+    return { applies, engine, withOverride: applies ? overrideCents : engine };
+  });
+  const applied = rows.filter((r) => r.applies);
+  const sum = (xs: (number | null)[]) => (xs.some((x) => x == null) ? null : (xs as number[]).reduce((a, b) => a + b, 0));
+  const engineTotal = hours == null ? null : sum(rows.map((r) => r.engine));
+  const overrideTotal = hours == null ? null : sum(rows.map((r) => r.withOverride));
+  // Above engine pay for any cleaner it reaches needs a Super Admin, or the assignment
+  // trigger does not apply it to that cleaner (0081 section 5).
+  // A chosen cleaner not yet on the clean is checked at their own rate.
+  const target = input.cleanerId && !workersOnJob.some((w) => w.cleanerId === input.cleanerId) && hours != null ? [pay(null, rateCents)] : [];
+  const binding = [...applied.map((r) => r.engine as number), ...target];
+  const engineCents = hours == null || !binding.length ? null : Math.min(...binding);
   const fee = priceCents == null ? null : estimatedStripeFeeCents(priceCents);
-  const contribution = (perWorker: number | null) =>
-    priceCents == null || perWorker == null || fee == null ? null : priceCents - fee - perWorker * workers;
+  const contribution = (total: number | null) => (priceCents == null || total == null || fee == null ? null : priceCents - fee - total);
   return {
     engineBasePayCents: engineCents, overrideBasePayCents: overrideCents, aboveEngine: engineCents == null || overrideCents > engineCents,
     needsSuperAdmin: !input.jobId || engineCents == null || overrideCents > engineCents,
-    hourlyRateCents: rateCents, expectedHours: hours, workingCleaners: workers, assignedRatesCents: workingRates,
+    hourlyRateCents: rateCents, expectedHours: hours, workingCleaners: workersOnJob.length,
+    assignedRatesCents: workersOnJob.map((w) => w.rateCents), engineTotalCents: engineTotal, overrideTotalCents: overrideTotal,
     customerPriceCents: priceCents, customerPriceSource: priceSource, estimatedCardFeeCents: fee,
-    contributionEngineCents: contribution(engineCents), contributionOverrideCents: contribution(overrideCents),
+    contributionEngineCents: contribution(engineTotal), contributionOverrideCents: contribution(overrideTotal),
     note: "Bonuses (laundry, urgent) are added on top of either amount; a late arrival deducts from it. Customer price is unchanged by a pay override.",
   };
 }
@@ -281,8 +309,12 @@ export async function createPayOverride(actor: AdminActor, input: PayOverrideInp
   try {
     return await db.transaction(async (tx) => {
       await lockRequest(tx, requestId);
-      const [prior] = list(await tx.execute(sql`select id from pay_overrides where request_id = ${requestId}`));
-      if (prior) return { id: String(prior.id), replayed: true, preview };
+      const [prior] = list(await tx.execute(sql`select id, property_id, job_id, cleaner_id, amount_cents from pay_overrides where request_id = ${requestId}`));
+      if (prior) {
+        sameRequest([prior.property_id, prior.job_id, prior.cleaner_id, Number(prior.amount_cents)],
+          [input.propertyId, input.jobId, input.cleanerId, input.amountCents]);
+        return { id: String(prior.id), replayed: true, preview };
+      }
       const [saved] = list(await tx.execute(sql`insert into pay_overrides
           (scope, property_id, job_id, cleaner_id, amount_cents, reason, approved_by, approved_by_user_id, request_id)
         values (${input.jobId ? "job" : "property"}, ${input.propertyId}::uuid, ${input.jobId}::uuid, ${input.cleanerId}::uuid,
@@ -343,8 +375,13 @@ export async function acceptCutover(actor: AdminActor, input: { propertyId: stri
   try {
     result = await db.transaction(async (tx) => {
       await lockRequest(tx, requestId);
-      const [prior] = list(await tx.execute(sql`select id from price_overrides where request_id = ${requestId}`));
-      if (prior) return { id: String(prior.id), replayed: true };
+      const [prior] = list(await tx.execute(sql`select id, property_id, amount_cents, to_char(effective_from, 'YYYY-MM-DD') effective_from, source
+        from price_overrides where request_id = ${requestId}`));
+      if (prior) {
+        sameRequest([prior.property_id, Number(prior.amount_cents), prior.effective_from, prior.source],
+          [input.propertyId, input.baseCents, input.effectiveFrom, "cutover"]);
+        return { id: String(prior.id), replayed: true };
+      }
       const [saved] = list(await tx.execute(sql`insert into price_overrides
           (scope, property_id, job_id, component, amount_cents, reason, effective_from, source, client_confirmation, legacy_cents,
            created_by, created_by_user_id, request_id)

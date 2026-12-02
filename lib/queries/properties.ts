@@ -340,8 +340,10 @@ export async function updateProperty(
 
   // 3B M3 (M3-T04): new custom prices are price-override rows with a reason,
   // effective date and audit. The legacy column can be kept or cleared, never
-  // set or changed to a new positive amount.
-  if (input.priceOverrideCents !== undefined && (input.priceOverrideCents ?? 0) > 0 &&
+  // set or changed to a new positive amount. Rental units only: price_overrides is
+  // rental-only, and a residential unit's column still marks an agreed custom price.
+  if (existing.serviceType === "vacation_rental_subscription" &&
+      input.priceOverrideCents !== undefined && (input.priceOverrideCents ?? 0) > 0 &&
       input.priceOverrideCents !== existing.priceOverrideCents)
     throw new Error("Set custom prices in the unit's price overrides. The old custom price can only be kept or cleared.");
 

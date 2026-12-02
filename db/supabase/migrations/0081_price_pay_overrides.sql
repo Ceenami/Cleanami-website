@@ -306,7 +306,7 @@ BEGIN
     NEW.engine_pay_cents := round(COALESCE(j.expected_hours, 0) * COALESCE(rate, 1700));
   END IF;
   -- O-3 (owner default: any amount above engine pay). Unit-scope rows apply to jobs not
-  -- yet known, so they always need a Super Admin; every freeze re-checks below.
+  -- yet known, so they always need a Super Admin; every freeze re-checks (section 5).
   IF (NEW.scope = 'property' OR NEW.amount_cents > NEW.engine_pay_cents) AND actor_role <> 'super_admin' THEN
     RAISE EXCEPTION 'pay_override_requires_super_admin';
   END IF;
@@ -341,18 +341,19 @@ BEGIN
   IF NEW.role::text NOT IN ('primary', 'laundry_lead') THEN RETURN NEW; END IF;
   SELECT jb.property_id, jb.service_type, jb.expected_hours INTO j FROM public.jobs jb WHERE jb.id = NEW.job_id;
   IF j.service_type IS DISTINCT FROM 'vacation_rental_subscription' THEN RETURN NEW; END IF;
-  SELECT po.id, po.amount_cents, po.approver_role INTO o FROM public.pay_overrides po
+  engine := round(COALESCE(j.expected_hours, 0) * COALESCE(NEW.frozen_hourly_rate_cents,
+            (SELECT NULLIF(c.hourly_rate_cents, 0) FROM public.cleaners c WHERE c.id = NEW.cleaner_id), 1700));
+  -- Freeze re-check (O-3): an Admin-approved row that is above THIS cleaner's engine pay
+  -- (lower rate, or fewer hours since it was saved) is not applied; the next valid row in
+  -- precedence order, or engine pay, is frozen. Assignment never fails on an override.
+  SELECT po.id, po.amount_cents INTO o FROM public.pay_overrides po
    WHERE po.revoked_at IS NULL
      AND ((po.scope = 'job' AND po.job_id = NEW.job_id) OR (po.scope = 'property' AND po.property_id = j.property_id))
      AND (po.cleaner_id IS NULL OR po.cleaner_id = NEW.cleaner_id)
+     AND (po.approver_role = 'super_admin' OR po.amount_cents <= engine)
    ORDER BY (po.scope = 'job') DESC, (po.cleaner_id IS NOT NULL) DESC, po.created_at DESC
    LIMIT 1;
   IF o.id IS NULL THEN RETURN NEW; END IF;
-  engine := round(COALESCE(j.expected_hours, 0) * COALESCE(NEW.frozen_hourly_rate_cents,
-            (SELECT NULLIF(c.hourly_rate_cents, 0) FROM public.cleaners c WHERE c.id = NEW.cleaner_id), 1700));
-  IF o.amount_cents > engine AND o.approver_role <> 'super_admin' THEN
-    RAISE EXCEPTION 'pay_override_requires_super_admin';
-  END IF;
   NEW.frozen_pay_override_cents := o.amount_cents; NEW.pay_override_id := o.id;
   RETURN NEW;
 END $$;

@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { sql } from "drizzle-orm";
 import { notifyAdmins } from "@/lib/queries/admin-notifications";
 import { cadenceDays, drainOverdueSince } from "@/lib/pricing/drain-cadence";
+import { DRAIN_HAPPENS_SQL } from "@/lib/pricing/drain-jobs";
 import { toEasternDateString } from "@/lib/time/eastern";
 
 type Row = Record<string, unknown>;
@@ -11,8 +12,10 @@ const list = (r: unknown) => (Array.isArray(r) ? r : (r as { rows?: unknown[] })
 /**
  * 3B M3 FR-A10.4: a unit that sells a periodic drain and has no drain completed
  * or scheduled by anchor + cadence + 14 days is flagged (`drain_overdue_since`,
- * 0082) and the admins get ONE alert on the transition. The flag clears when a
- * drain is scheduled or completed (0082's completion trigger also clears it).
+ * 0082) and the admins get ONE alert on the transition. A drain scheduled after
+ * the deadline does not clear it (the drain is still owed); the flag clears when a
+ * drain completes (0082's completion trigger clears it in the same transaction, and
+ * this check clears a stale flag once the anchor has moved).
  * Sequential queries only (production pooler).
  */
 export async function checkOverdueDrains(today = toEasternDateString(new Date())) {
@@ -27,8 +30,8 @@ export async function checkOverdueDrains(today = toEasternDateString(new Date())
     const cadence = String(u.hot_tub_drain_cadence);
     if (!cadenceDays(cadence)) continue;
     const live = list(await db.execute(sql`select to_char(check_in_time at time zone 'America/New_York', 'YYYY-MM-DD') as day
-      from jobs where property_id = ${String(u.id)}::uuid and status::text <> 'canceled'
-        and addons_snapshot->>'hotTubServiceLevel' = 'deep_clean' and check_in_time is not null`)).map((r) => String(r.day));
+      from jobs where property_id = ${String(u.id)}::uuid and addons_snapshot->>'hotTubServiceLevel' = 'deep_clean'
+        and check_in_time is not null and ${DRAIN_HAPPENS_SQL}`)).map((r) => String(r.day));
     const since = drainOverdueSince({ hasHotTub: true, hotTubDrain: true, cadence,
       lastCompletedDrain: (u.last_drain as string | null) ?? null, subscriptionStart: String(u.start_day).slice(0, 10) }, today, live);
     if (since && !u.overdue_since) {

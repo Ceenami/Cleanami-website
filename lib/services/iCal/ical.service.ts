@@ -15,6 +15,7 @@ import type { VEvent } from "node-ical";
 import { fromZonedTime } from "date-fns-tz";
 import { sql } from "drizzle-orm";
 import { cadenceDays, planDrains } from "@/lib/pricing/drain-cadence";
+import { DRAIN_HAPPENS_SQL } from "@/lib/pricing/drain-jobs";
 import {
   calculateJobStaffing,
   type HotTubTimeAdditions,
@@ -239,9 +240,11 @@ export class ICalService {
     };
     if (!unit.hasHotTub || !unit.hotTubDrain || !cadenceDays(unit.cadence)) return new Map<string, boolean>();
     const live = await this.db.execute(sql`select to_char(check_in_time at time zone 'America/New_York', 'YYYY-MM-DD') as day
-      from jobs where property_id = ${context.propertyId}::uuid and status::text <> 'canceled'
-        and addons_snapshot->>'hotTubServiceLevel' = 'deep_clean' and check_in_time is not null`);
+      from jobs where property_id = ${context.propertyId}::uuid and addons_snapshot->>'hotTubServiceLevel' = 'deep_clean'
+        and check_in_time is not null and ${DRAIN_HAPPENS_SQL}`);
     const liveDays = (Array.isArray(live) ? live : (live as { rows?: unknown[] }).rows ?? []).map((r) => String((r as { day: string }).day));
+    // Only events that already built (createJobs' first pass) are planned, so an
+    // unschedulable booking can neither abort the batch nor take a drain cycle with it.
     const days = events.map((event) => toEasternDateString(rentalSchedule(event, event.next, property).start));
     return planDrains(unit, days, liveDays);
   }
@@ -287,18 +290,30 @@ export class ICalService {
 
     // Loaded once for the whole batch rather than per generated job.
     const hotTubTimeAdditions = await loadHotTubTimeAdditions();
-    const drainPlan = await this._planDrains(property, context, filteredEvents);
     const issuedChecklist = await issuePropertyChecklist(
       { ...property, id: context.propertyId },
       property.checklistFiles,
     );
 
-    const allJobsToInsert: NewJob[] = filteredEvents.flatMap((event) => {
+    // First pass without drains: one unschedulable booking (e.g. a same-day
+    // turnover that leaves no cleaning window) must not stop every other booking
+    // on this feed. Drains are then planned only over the bookings that build.
+    const noDrains = new Map<string, boolean>();
+    const buildable = filteredEvents.filter((event) => {
+      try {
+        this._buildJob(event, { context, property, recordedTerm, hotTubTimeAdditions, issuedChecklist, drainPlan: noDrains });
+        return true;
+      } catch (error) {
+        issues.push({ event: event.key, error: errorText(error) });
+        return false;
+      }
+    });
+    const drainPlan = await this._planDrains(property, context, buildable);
+    const allJobsToInsert: NewJob[] = buildable.flatMap((event) => {
       try {
         return this._buildJob(event, { context, property, recordedTerm, hotTubTimeAdditions, issuedChecklist, drainPlan });
       } catch (error) {
-        // One unschedulable booking (e.g. a same-day turnover that leaves no
-        // cleaning window) must not stop every other booking on this feed.
+        // Not expected (it built without the drain); the overdue alert covers a lost drain.
         issues.push({ event: event.key, error: errorText(error) });
         return [];
       }

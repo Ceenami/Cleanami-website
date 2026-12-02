@@ -11,8 +11,16 @@ import { FirstCleanDiscountControl } from "@/components/dashbboard/admin/ui/Firs
 import { CutoverReview } from "@/components/dashbboard/admin/ui/CutoverReview";
 import { PRICING_BUCKET, createSignedUrls } from "@/lib/storage/signed-url";
 import { getFirstCleanDiscountPercent } from "@/lib/pricing/first-clean-discount";
+import { notFound } from "next/navigation";
+import { getSessionRole } from "@/lib/auth/server-roles";
 
-export default async function AdminPricingPage() {
+export default async function AdminPricingPage({ params }: { params: Promise<{ slug: string }> }) {
+  // T-06/20: this shared [slug] page server-renders pricing uploads and signed URLs to
+  // the private pricing bucket. Admin portal and admin role only, before any read.
+  const { slug } = await params;
+  const role = await getSessionRole();
+  if (slug !== "admin" || (role !== "admin" && role !== "super_admin")) notFound();
+
   const [
     basePrices,
     sqftSurcharges,

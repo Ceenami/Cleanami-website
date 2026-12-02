@@ -52,7 +52,9 @@ export async function ensureJobFinance(jobId: string) {
   const priced = await priceRentalJob({ property: requireServiceableProperty(job.property), months: job.subscription.durationMonths,
     snapshot: job.addonsSnapshot, jobId, cleanStart: job.checkInTime, hasPromo: !job.rentalCharge && !!job.promoCodeId, issuedAddons: true });
   const input = priced.input;
-  if (priced.refusal) throw new RentalFinanceError(priced.refusal);
+  // A frozen receipt is final (INV-02): a later override that makes today's price
+  // refuse must not block the contract of a clean whose price is already locked.
+  if (!job.rentalCharge && priced.refusal) throw new RentalFinanceError(priced.refusal);
   const quote = readRentalCharge(job.rentalCharge) ?? priced.candidate(false);
   // A $0 or whole-job override never takes a promo (FR-A9.2, FR-A9.4).
   if (!job.rentalCharge && job.promoCodeId && promoAllowed(quote)) {

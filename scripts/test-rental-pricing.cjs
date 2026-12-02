@@ -17,6 +17,7 @@ let migrationHistoryPreserved = false;
 const pure = (file) => require(path.join(tree, file));
 const normalize = pure("lib/validations/bookng-modal/serialize-signup-form.ts");
 const staffing = pure("lib/pricing/apply-job-staffing.ts");
+const drains = pure("lib/pricing/drain-cadence.ts");
 const charge = pure("lib/pricing/rental-charge.ts");
 const refusal = pure("lib/pricing/rental-quote-refusal.ts");
 const promo = pure("lib/pricing/promo-code.ts");
@@ -47,7 +48,7 @@ function load(file, mocks, append = "") {
 }
 const freeze = load("lib/services/payment/freeze-rental-charge.ts", { "@/db/schemas": schema, "drizzle-orm": orm, "@/lib/pricing/rental-charge": charge }).freezeRentalCharge;
 const verifyPayment = load("lib/services/payment/verify-settled-payment.ts", {});
-const authorization = load("lib/services/payment/rental-authorization.ts", { "./verify-settled-payment": verifyPayment });
+const authorization = load("lib/services/payment/rental-authorization.ts", { "./verify-settled-payment": verifyPayment, "@/lib/pricing/rental-charge": charge });
 function rules() {
   return {
     basePricingRules: Array.from({ length: 5 }, (_, i) => ({ bedrooms: i + 1, ...Object.fromEntries(Array.from({ length: 5 }, (_, j) => [`price${j + 1}BathCents`, (55 + 30 * (i + 1) + 20 * (j + 1)) * 100])) })),
@@ -65,6 +66,15 @@ function pricing(config = rules()) {
     "@/lib/validations/laundry-loads": pure("lib/validations/laundry-loads.ts"),
     "@/lib/pricing/staffing-logic": pure("lib/pricing/staffing-logic.ts"),
   });
+}
+// 3B M3: the shared rental price source, loaded for real around a given calculator.
+// No override rows (these fixtures predate 0081), so it must equal today's engine/legacy.
+function priceSource(calc) {
+  const file = "lib/services/pricing/rental-price.service.ts";
+  return load(file, { ...emptyImports(file), "@/db": { db: { execute: async () => [] } }, "drizzle-orm": orm,
+    "@/lib/services/pricing.service": calc, "@/lib/pricing/rental-charge": charge, "@/lib/pricing/rental-quote-refusal": refusal,
+    "@/lib/pricing/recurring-pricing-input": pure("lib/pricing/recurring-pricing-input.ts"),
+    "@/lib/pricing/price-resolver": pure("lib/pricing/price-resolver.ts"), "@/lib/time/eastern": pure("lib/time/eastern.ts") });
 }
 async function makeSchema() {
   const dialect = new PgDialect(), enums = new Map();
@@ -95,7 +105,10 @@ async function seed(options = {}) {
   const [customer] = await db.insert(schema.customers).values({ name: "Synthetic owner", email: crypto.randomUUID()+"@example.invalid", skipPayment: options.skip ?? false, stripeCustomerId: "cus_fixture" }).returning();
   const [property] = await db.insert(schema.properties).values({ customerId: customer.id, address: "Synthetic home", bedCount: 3, bathCount: "2", sqFt: 1500, laundryType: "none", laundryLoads: null, hasHotTub: false, hotTubServiceLevel: false, hotTubDrain: false, petsAllowed: false, ...options.property }).returning();
   const [subscription] = await db.insert(schema.subscriptions).values({ customerId: customer.id, propertyId: property.id, durationMonths: options.months ?? 1, status: "active", startDate: "2030-01-01", endDate: "2031-01-01" }).returning();
-  const issued = staffing.buildJobStaffingUpdate({ property, checkInTime: new Date("2030-01-29T14:00Z"), subscriptionStart: new Date("2030-01-01T14:00Z") }).addonsSnapshot;
+  // 3B M3: due-ness comes from lib/pricing/drain-cadence (29 Jan = one 4-week cadence after the 1 Jan start).
+  const drainDue = drains.isDrainDue({ hasHotTub: property.hasHotTub && property.hotTubServiceLevel, hotTubDrain: property.hotTubDrain,
+    cadence: property.hotTubDrainCadence, lastCompletedDrain: null, subscriptionStart: "2030-01-01" }, "2030-01-29", []);
+  const issued = staffing.buildJobStaffingUpdate({ property, checkInTime: new Date("2030-01-29T14:00Z"), drainDue }).addonsSnapshot;
   const job = await db.transaction(async tx => {
     const [created] = await tx.insert(schema.jobs).values({ subscriptionId: subscription.id, propertyId: property.id, calendarEventUid: crypto.randomUUID(), checkInTime: new Date("2030-01-29T14:00Z"), checkOutTime: new Date("2030-01-29T21:00Z"), status: "unassigned", addonsSnapshot: Object.hasOwn(options,"snapshot") ? options.snapshot : issued }).returning();
     if (options.enrolled) await tx.execute(orm.sql`insert into public.job_execution_contracts(job_id,protocol,terms) values(${created.id}, 'pre2c-hotfix-v1', '{"protocol":"pre2c-hotfix-v1"}'::jsonb)`);
@@ -131,6 +144,7 @@ function route(config = rules(), options = {}) {
     "next/server": { NextResponse: { json: (body,init = {}) => ({ status: init.status ?? 200, json: async () => body }) } },
     "@/db": { db }, "@/db/schemas": schema, "drizzle-orm": orm,
     "@/lib/services/pricing.service": calc,
+    "@/lib/services/pricing/rental-price.service": priceSource(calc),
     "@/lib/pricing/rental-quote-refusal": refusal,
     "@/lib/pricing/rental-charge": charge,
     "@/lib/services/payment/freeze-rental-charge": { freezeRentalCharge: async (...args) => {
@@ -164,7 +178,7 @@ const due = { hasHotTub: true,hotTubServiceLevel: true,hotTubDrain: true,hotTubD
 function customerPromos(options={}) {
   const file="lib/services/customer-promo.service.ts",codeId=crypto.randomUUID();
   const module=load(file,{...emptyImports(file),"@/db":{db},"@/db/schemas":schema,"drizzle-orm":orm,
-    "@/lib/services/pricing.service":pricing(),"@/lib/pricing/rental-charge":charge,"@/lib/pricing/rental-quote-refusal":refusal,
+    "@/lib/services/pricing.service":pricing(),"@/lib/pricing/rental-charge":charge,"@/lib/pricing/rental-quote-refusal":refusal,"@/lib/services/pricing/rental-price.service":priceSource(pricing()),
     "@/lib/db/errors":pure("lib/db/errors.ts"),
     "@/lib/services/promo-code.service":{resolvePromoCodeForAmount:async(_raw,amount)=>{
       if(options.duringResolve)await options.duringResolve();
@@ -199,7 +213,7 @@ async function run() {
     const file="lib/services/create-payment-intent.service.ts";
     const signup = load(file,{ ...emptyImports(file),"@/lib/services/pricing.service":calc,"@/lib/validations/bookng-modal/serialize-signup-form":normalize,"@/lib/pricing/rental-quote-refusal":refusal,"@/lib/pricing/first-clean-discount":{ getFirstCleanDiscountPercent:async()=>0,applyFirstCleanDiscount:v=>v } });
     const extraFile="lib/services/one-off.service.ts";
-    const extra=load(extraFile,{...emptyImports(extraFile),"@/lib/services/pricing.service":calc,"@/lib/pricing/rental-quote-refusal":refusal},"\nexport {priceOneOffCents};");
+    const extra=load(extraFile,{...emptyImports(extraFile),"@/lib/services/pricing.service":calc,"@/lib/pricing/rental-quote-refusal":refusal,"@/lib/services/pricing/rental-price.service":priceSource(calc)},"\nexport {priceOneOffCents};");
     for(const [bedrooms,bathrooms,sqft] of [[5,5,900],[1,5,900],[6,1,1500],[3,2,3000]]) {
       assert.equal((await new calc.PricingService().calculatePrice({bedrooms,bathrooms,sqft,laundryService:"none"})).isCustomQuote,true);
       assert.equal((await signup.quoteFirstCleanChargeCents({bedrooms,bathrooms,sqft,laundryService:"none"})).ok,false);
@@ -364,7 +378,7 @@ async function run() {
   });
   if (process.argv.includes("--money-fixes")) await require("./test-payment-reconciliation.cjs").verify({
     db,pg,schema,orm,load,emptyImports,pure,seed,stored,pricing,rules,freeze,charge,refusal,pay,promo,
-    authorization,verifyPayment,route,test,root,tree,Clock,setNow:v=>{now=Date.parse(v)},
+    authorization,verifyPayment,route,test,root,tree,Clock,setNow:v=>{now=Date.parse(v)},priceSource,
   });
   console.log(JSON.stringify({tree:tree===root?"main":"phase2c",passed,failed,boundary:"Actual service/route source and Drizzle SQL against single-session PGlite. Only providers/Auth/delivery controlled. No network or live business writes."}));
   await pg.close();if(failed)process.exitCode=1;

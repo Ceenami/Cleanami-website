@@ -21,6 +21,7 @@ type PayRow = {
 };
 type PayPreview = {
   engineBasePayCents: number | null; overrideBasePayCents: number; needsSuperAdmin: boolean; workingCleaners: number;
+  engineTotalCents?: number | null; overrideTotalCents?: number | null;
   customerPriceCents: number | null; customerPriceSource: string; estimatedCardFeeCents: number | null;
   contributionEngineCents: number | null; contributionOverrideCents: number | null; note: string;
 };
@@ -181,8 +182,9 @@ export const PropertyOverridesPanel = ({ propertyId }: { propertyId: string }) =
         {yPreview && (
           <table className="w-full text-sm">
             <tbody>
-              <tr><td>Engine base pay / cleaner</td><td className="text-right tabular-nums">{money(yPreview.engineBasePayCents)}</td></tr>
+              <tr><td>Engine base pay / cleaner (lowest rate it reaches)</td><td className="text-right tabular-nums">{money(yPreview.engineBasePayCents)}</td></tr>
               <tr><td>Override base pay / cleaner</td><td className="text-right tabular-nums">{money(yPreview.overrideBasePayCents)}</td></tr>
+              <tr><td>Base pay, all working cleaners (engine → override)</td><td className="text-right tabular-nums">{money(yPreview.engineTotalCents ?? null)} → {money(yPreview.overrideTotalCents ?? null)}</td></tr>
               <tr><td>Customer price ({yPreview.customerPriceSource})</td><td className="text-right tabular-nums">{money(yPreview.customerPriceCents)}</td></tr>
               <tr><td>Estimated card fee (2.9% + $0.30)</td><td className="text-right tabular-nums">{money(yPreview.estimatedCardFeeCents)}</td></tr>
               <tr><td>Contribution with engine pay ({yPreview.workingCleaners} cleaner{yPreview.workingCleaners === 1 ? "" : "s"})</td><td className="text-right tabular-nums">{money(yPreview.contributionEngineCents)}</td></tr>

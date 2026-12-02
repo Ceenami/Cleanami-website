@@ -199,7 +199,13 @@ export function resolvePrice(input: ResolveInput): ResolvedPrice {
   if (input.service.hotTubService) pick("hot_tub_service", eng.hot_tub_service);
   const discountRate = won.has("base") ? 0 : engine.discountRate;
   const engineSubtotal = lines.filter((l) => l.source === "engine").reduce((s, l) => s + l.cents, 0);
-  const discount = discountCents(engineSubtotal, discountRate);
+  // Exact half-up on integer cents; but when no per-clean line is overridden (e.g. only
+  // a drain override), keep the engine's own per-clean total so untouched lines never
+  // move by a float-rounding cent (review finding). The two agree to within 1 cent.
+  const exactDiscount = discountCents(engineSubtotal, discountRate);
+  const engineDiscount = engineSubtotal - cents(engine.totalPerClean);
+  const discount = lines.every((l) => l.source === "engine") && Math.abs(engineDiscount - exactDiscount) <= 1
+    ? engineDiscount : exactDiscount;
   if (discount > 0) lines.push({ component: "term_discount", cents: -discount, source: "engine", overrideId: null });
   const perCleanCents = lines.reduce((s, l) => s + l.cents, 0);
   let drainCents = 0;
