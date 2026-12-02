@@ -365,12 +365,15 @@ CREATE TRIGGER ops_freeze_working_rate_pay_override BEFORE INSERT OR UPDATE ON p
 CREATE OR REPLACE FUNCTION public.audit_money_override() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 DECLARE entity text := CASE TG_TABLE_NAME WHEN 'price_overrides' THEN 'price_override' ELSE 'pay_override' END;
+  row_json jsonb := to_jsonb(NEW);
 BEGIN
+  -- The two tables have different columns, so read them through jsonb (a direct
+  -- NEW.created_by on a pay_overrides row is a runtime error even inside a CASE).
   IF TG_OP = 'INSERT' THEN
     INSERT INTO public.admin_audit_log (actor, entity, entity_id, action, before, after, reason, request_id)
-    VALUES (CASE WHEN TG_TABLE_NAME = 'price_overrides' THEN NEW.created_by ELSE NEW.approved_by END,
-            entity, NEW.id, CASE WHEN TG_TABLE_NAME = 'price_overrides' AND NEW.source = 'cutover' THEN 'cutover_accept' ELSE 'create' END,
-            NULL, to_jsonb(NEW), NEW.reason, NEW.request_id);
+    VALUES (COALESCE(row_json->>'created_by', row_json->>'approved_by'),
+            entity, NEW.id, CASE WHEN row_json->>'source' = 'cutover' THEN 'cutover_accept' ELSE 'create' END,
+            NULL, row_json, NEW.reason, NEW.request_id);
   ELSE
     INSERT INTO public.admin_audit_log (actor, entity, entity_id, action, before, after, reason, request_id)
     VALUES (NEW.revoked_by, entity, NEW.id, 'revoke', to_jsonb(OLD), to_jsonb(NEW), NEW.revoke_reason, NEW.revoke_request_id);
