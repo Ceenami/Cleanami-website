@@ -24,7 +24,7 @@ export const locationGroups = pgTable("location_groups", {
 export const adminAuditLog = pgTable("admin_audit_log", {
   id: uuid("id").primaryKey().defaultRandom(),
   actor: text("actor").notNull(),
-  entity: text("entity", { enum: ["customer", "property", "location_group", "activation", "calendar_feed", "calendar_job", "calendar_discrepancy"] }).notNull(),
+  entity: text("entity", { enum: ["customer", "property", "location_group", "activation", "calendar_feed", "calendar_job", "calendar_discrepancy", "price_override", "pay_override"] }).notNull(),
   entityId: uuid("entity_id").notNull(),
   action: text("action").notNull(),
   before: jsonb("before"),

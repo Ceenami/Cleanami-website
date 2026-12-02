@@ -8,6 +8,7 @@ import {
   varchar,
   timestamp,
   index,
+  date,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -112,6 +113,10 @@ export const properties = pgTable(
     archivedReason: text("archived_reason"),
     /** 0078 (3B M2, B-D9). Admin switch: forces create-all blocks for a listing on two platforms. */
     multiPlatformListing: boolean("multi_platform_listing").default(false).notNull(),
+    /** 0082: Eastern clean day of the last drain job with complete final evidence (SQL trigger). */
+    lastDrainCompletedAt: date("last_drain_completed_at"),
+    lastDrainJobId: uuid("last_drain_job_id"),
+    drainOverdueSince: date("drain_overdue_since"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },

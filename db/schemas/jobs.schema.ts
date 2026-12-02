@@ -175,6 +175,9 @@ export const jobsToCleaners = pgTable(
       .references(() => cleaners.id, { onDelete: "cascade" }),
     role: jobCleanerRoleEnum("role").notNull(),
     frozenHourlyRateCents: integer("frozen_hourly_rate_cents"),
+    /** 0081: frozen at assignment by SQL from a live pay override; never written by the app. */
+    frozenPayOverrideCents: integer("frozen_pay_override_cents"),
+    payOverrideId: uuid("pay_override_id"),
     residentialPayTerms: jsonb(
       "residential_pay_terms",
     ).$type<ResidentialAssignmentPayTerms | null>(),
