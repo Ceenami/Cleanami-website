@@ -18,6 +18,7 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 
 -- 1. Account status (FR-A2.1-A2.3). text + CHECK, the house style for new states.
+-- Reason checks use coalesce(...): a CHECK that evaluates to NULL passes.
 ALTER TABLE public.customers
   ADD COLUMN IF NOT EXISTS account_status text NOT NULL DEFAULT 'active',
   ADD COLUMN IF NOT EXISTS invited_at timestamptz,
@@ -32,7 +33,7 @@ DO $$ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.customers'::regclass AND conname = 'customers_suspension_reason_check') THEN
     ALTER TABLE public.customers ADD CONSTRAINT customers_suspension_reason_check
-      CHECK (account_status <> 'suspended' OR (suspended_at IS NOT NULL AND length(trim(suspended_reason)) > 0));
+      CHECK (account_status <> 'suspended' OR (suspended_at IS NOT NULL AND coalesce(length(trim(suspended_reason)), 0) > 0));
   END IF;
 END $$;
 
@@ -88,7 +89,7 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.properties'::regclass AND conname = 'properties_archive_record_check') THEN
     ALTER TABLE public.properties ADD CONSTRAINT properties_archive_record_check
       CHECK ((setup_status = 'archived') = (archived_at IS NOT NULL)
-             AND (archived_at IS NULL OR (archived_by IS NOT NULL AND length(trim(archived_reason)) > 0)));
+             AND (archived_at IS NULL OR (archived_by IS NOT NULL AND coalesce(length(trim(archived_reason)), 0) > 0)));
   END IF;
 END $$;
 
