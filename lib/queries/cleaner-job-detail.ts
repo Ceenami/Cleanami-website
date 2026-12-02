@@ -261,6 +261,7 @@ export async function getCleanerJobDetail(
         hourlyRateCents:
           assignment.frozenHourlyRateCents ??
           assignment.cleaner?.hourlyRateCents,
+        payOverrideCents: assignment.frozenPayOverrideCents ?? null,
         arrivalDelayMinutes,
         latePenaltyReason: lateEvent
           ? `${lateEvent.eventType.replace("_", " ")} (${lateEvent.notes ?? "reliability event"})`

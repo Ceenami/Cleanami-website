@@ -69,8 +69,6 @@ export async function recalculateJobStaffing(options?: {
     const property = requireServiceableProperty(row.property);
 
     const checkInTime = row.checkInTime ?? row.createdAt;
-    const subscriptionStart =
-      row.subscription?.startDate ?? property.createdAt ?? row.createdAt;
 
     const update = buildJobStaffingUpdate({
       property: {
@@ -83,7 +81,8 @@ export async function recalculateJobStaffing(options?: {
         petsAllowed: property.petsAllowed,
       },
       checkInTime,
-      subscriptionStart: new Date(subscriptionStart),
+      // Keep the job's own drain due-ness: recalculation is not a re-scheduling (M3).
+      drainDue: (row.addonsSnapshot as { hotTubServiceLevel?: string } | null)?.hotTubServiceLevel === "deep_clean",
       existingSnapshot: row.addonsSnapshot as Record<string, unknown> | null,
       hotTubTimeAdditions,
     });

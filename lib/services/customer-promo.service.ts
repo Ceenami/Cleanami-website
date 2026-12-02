@@ -5,13 +5,10 @@ import { jobFinance } from "./payment/rental-finance.service";
 import { db } from "@/db";
 import { jobs } from "@/db/schemas";
 import { and, eq, isNull, inArray } from "drizzle-orm";
-import { PricingService } from "@/lib/services/pricing.service";
-import { buildRentalCharge, rentalJobPricingInput, RentalPricingError } from "@/lib/pricing/rental-charge";
-import { rentalQuoteRefusal } from "@/lib/pricing/rental-quote-refusal";
+import { promoAllowed, RentalPricingError } from "@/lib/pricing/rental-charge";
+import { priceRentalJob } from "@/lib/services/pricing/rental-price.service";
 import { resolvePromoCodeForAmount } from "@/lib/services/promo-code.service";
 import { isUniqueViolation } from "@/lib/db/errors";
-
-const pricingService = new PricingService();
 
 /**
  * A rejection whose `message` is written for the customer and is safe to send
@@ -101,6 +98,7 @@ async function loadEligibleJob(jobId: string, customerId: string) {
     subscriptionMonths: job.subscription.durationMonths,
     customerEmail: job.property.customer.email,
     addonsSnapshot: job.addonsSnapshot,
+    checkInTime: job.checkInTime,
   };
 }
 
@@ -128,11 +126,13 @@ export async function applyPromoCodeToJob(
   // cron will use when it actually charges this clean.
   let previewAmountCents: number;
   try {
-    const pricingInput = rentalJobPricingInput(requireServiceableProperty(job.property), job.subscriptionMonths, job.addonsSnapshot);
-    const priceDetails = await pricingService.calculatePrice(pricingInput);
-    const refusal = rentalQuoteRefusal(priceDetails, pricingInput);
-    if (refusal) throw new PromoActionError(refusal);
-    previewAmountCents = buildRentalCharge(priceDetails, job.addonsSnapshot, false).amountCents;
+    // 3B M3: the same price source the cron freezes from (INV-01).
+    const priced = await priceRentalJob({ property: requireServiceableProperty(job.property), months: job.subscriptionMonths,
+      snapshot: job.addonsSnapshot, jobId: job.jobId, cleanStart: job.checkInTime, hasPromo: true });
+    if (priced.refusal) throw new PromoActionError(priced.refusal);
+    const candidate = priced.candidate(false);
+    if (!promoAllowed(candidate)) throw new PromoActionError("This clean has no charge, so a promo code cannot be applied.");
+    previewAmountCents = candidate.amountCents;
   } catch (error) {
     if (error instanceof RentalPricingError) throw new PromoActionError(error.message);
     throw error;

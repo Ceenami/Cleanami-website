@@ -13,7 +13,8 @@ import { jobs } from "@/db/schemas";
 import { and, eq } from "drizzle-orm";
 import type { VEvent } from "node-ical";
 import { fromZonedTime } from "date-fns-tz";
-import { differenceInDays, startOfDay } from "date-fns";
+import { sql } from "drizzle-orm";
+import { cadenceDays, planDrains } from "@/lib/pricing/drain-cadence";
 import {
   calculateJobStaffing,
   type HotTubTimeAdditions,
@@ -104,6 +105,11 @@ export type PropertyDetails = {
   laundryLoads: number | null;
   hotTubServiceLevel: boolean;
   hotTubDrainCadence: string | null;
+  /** 3B M3 drain cadence (M3-Q3): a drain needs a hot tub, the drain service and a cadence. */
+  hasHotTub?: boolean;
+  hotTubDrain?: boolean;
+  /** 0082 anchor: Eastern day of the last drain with complete final evidence. */
+  lastDrainCompletedAt?: string | null;
   useDefaultChecklist: boolean;
   checklistFiles: {
     id: string;
@@ -217,62 +223,34 @@ export class ICalService {
     };
   }
 
-  private _isHotTubDeepCleanDue(
-    jobDate: Date,
-    startDate: Date,
-    cadence: string | null,
-  ): boolean {
-    if (!cadence) return false;
-
-    const start = startOfDay(startDate);
-    const job = startOfDay(jobDate);
-    const diffDays = Math.abs(differenceInDays(job, start));
-
-    let cadenceDays = 0;
-
-    switch (cadence) {
-      case "4_weeks":
-        cadenceDays = 28;
-        break;
-      case "6_weeks":
-        cadenceDays = 42;
-        break;
-      case "2_months":
-        cadenceDays = 56;
-        break;
-      case "3_months":
-        cadenceDays = 84;
-        break;
-      case "4_months":
-        cadenceDays = 112;
-        break;
-      default:
-        console.warn(`Unknown hot tub cadence: ${cadence}`);
-        return false;
-    }
-
-    if (cadenceDays === 0) return false;
-
-    // The first drain falls at the first cadence boundary. Without the old
-    // 7-day buffer, cleans can land in the subscription's first week; days 1-6
-    // must not read as "due" (0 % cadence < 7).
-    return diffDays >= cadenceDays && diffDays % cadenceDays < 7;
+  /**
+   * 3B M3 (PRD §8.10): drain-due per clean day for this batch, anchored on the last
+   * completed drain and on drains already scheduled on live jobs (lib/pricing/drain-cadence).
+   * Replaces the subscription-start modulo window, which could make two consecutive
+   * turnovers due and ignored completed drains.
+   */
+  private async _planDrains(property: PropertyDetails, context: CalendarSyncContext, events: PlannedEvent[]) {
+    // The job model carries a drain as the basic service upgraded ('deep_clean'), so a
+    // drain also needs the basic service (otherwise the snapshot is 'none').
+    const unit = {
+      hasHotTub: property.hasHotTub === true && property.hotTubServiceLevel, hotTubDrain: property.hotTubDrain === true,
+      cadence: property.hotTubDrainCadence, lastCompletedDrain: property.lastDrainCompletedAt ?? null,
+      subscriptionStart: context.subscriptionStartDay,
+    };
+    if (!unit.hasHotTub || !unit.hotTubDrain || !cadenceDays(unit.cadence)) return new Map<string, boolean>();
+    const live = await this.db.execute(sql`select to_char(check_in_time at time zone 'America/New_York', 'YYYY-MM-DD') as day
+      from jobs where property_id = ${context.propertyId}::uuid and status::text <> 'canceled'
+        and addons_snapshot->>'hotTubServiceLevel' = 'deep_clean' and check_in_time is not null`);
+    const liveDays = (Array.isArray(live) ? live : (live as { rows?: unknown[] }).rows ?? []).map((r) => String((r as { day: string }).day));
+    const days = events.map((event) => toEasternDateString(rentalSchedule(event, event.next, property).start));
+    return planDrains(unit, days, liveDays);
   }
 
   private _calculateJobDetails(
     property: PropertyDetails,
-    jobDate: Date,
-    subscriptionStartDate: Date,
+    isDeepClean: boolean,
     hotTubTimeAdditions?: HotTubTimeAdditions | null,
   ): CalculatedJobDetails {
-    const isDeepClean = property.hotTubServiceLevel
-      ? this._isHotTubDeepCleanDue(
-          jobDate,
-          subscriptionStartDate,
-          property.hotTubDrainCadence,
-        )
-      : false;
-
     return calculateJobStaffing({
       bedCount: property.bedCount,
       bathCount: property.bathCount,
@@ -309,6 +287,7 @@ export class ICalService {
 
     // Loaded once for the whole batch rather than per generated job.
     const hotTubTimeAdditions = await loadHotTubTimeAdditions();
+    const drainPlan = await this._planDrains(property, context, filteredEvents);
     const issuedChecklist = await issuePropertyChecklist(
       { ...property, id: context.propertyId },
       property.checklistFiles,
@@ -316,7 +295,7 @@ export class ICalService {
 
     const allJobsToInsert: NewJob[] = filteredEvents.flatMap((event) => {
       try {
-        return this._buildJob(event, { context, property, recordedTerm, hotTubTimeAdditions, issuedChecklist });
+        return this._buildJob(event, { context, property, recordedTerm, hotTubTimeAdditions, issuedChecklist, drainPlan });
       } catch (error) {
         // One unschedulable booking (e.g. a same-day turnover that leaves no
         // cleaning window) must not stop every other booking on this feed.
@@ -370,13 +349,14 @@ export class ICalService {
   private _buildJob(
     event: PlannedEvent,
     {
-      context, property, recordedTerm, hotTubTimeAdditions, issuedChecklist,
+      context, property, recordedTerm, hotTubTimeAdditions, issuedChecklist, drainPlan,
     }: {
       context: { subscriptionId: string; propertyId: string; subscriptionStartDate: Date };
       property: PropertyDetails;
       recordedTerm: Awaited<ReturnType<typeof readSubscriptionTerm>>;
       hotTubTimeAdditions: Awaited<ReturnType<typeof loadHotTubTimeAdditions>>;
       issuedChecklist: Awaited<ReturnType<typeof issuePropertyChecklist>>;
+      drainPlan: Map<string, boolean>;
     },
   ): NewJob[] {
     const { start: jobStartTime, deadline: jobDeadline } = rentalSchedule(
@@ -389,8 +369,7 @@ export class ICalService {
     // Calculate details (hours, team size, deep clean status, expected loads)
     const jobDetails = this._calculateJobDetails(
       property,
-      jobStartTime,
-      context.subscriptionStartDate,
+      drainPlan.get(toEasternDateString(jobStartTime)) === true,
       hotTubTimeAdditions,
     );
 

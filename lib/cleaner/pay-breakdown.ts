@@ -48,6 +48,8 @@ export function buildPayBreakdown(input: {
   latePenaltyReason?: string | null;
   residentialPricing?: unknown;
   assignmentTerms?: unknown;
+  /** 3B M3: the assignment's frozen pay override (replaces base pay). */
+  payOverrideCents?: number | null;
 }): PayBreakdownData {
   const baseHours =
     input.role === "backup" ? 0 : parseFloat(input.expectedHours || "0");
@@ -61,6 +63,7 @@ export function buildPayBreakdown(input: {
     laundryLoads: input.laundryLoads,
     urgentBonus: input.role === "backup" ? false : input.urgentBonus,
     arrivalDelayMinutes: input.arrivalDelayMinutes,
+    payOverrideCents: input.role === "backup" ? null : input.payOverrideCents ?? null,
   });
 
   const urgentBonusEligible =

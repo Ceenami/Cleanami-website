@@ -74,7 +74,8 @@ export async function cancelExecutionJob(
         computeCleanerPay({ residentialPricing: job.addonsSnapshot?.residentialPricing,
           assignmentTerms: a.residentialPayTerms, settlement: "late_cancellation",
           expectedHours: Number(job.expectedHours), hourlyRateCents: a.frozenHourlyRateCents,
-          role: a.role, laundryLoads: job.addonsSnapshot?.laundryLoads, urgentBonus: a.urgentBonus });
+          role: a.role, laundryLoads: job.addonsSnapshot?.laundryLoads, urgentBonus: a.urgentBonus,
+          payOverrideCents: a.frozenPayOverrideCents ?? null });
     }
     if (!claim) {
       await tx.insert(jobOperationAudit).values({
@@ -212,8 +213,13 @@ export async function cancelExecutionJob(
           assignmentTerms: a.residentialPayTerms, settlement: "late_cancellation",
           expectedHours: Number(job.expectedHours), hourlyRateCents: a.frozenHourlyRateCents,
           role: a.role, laundryLoads: job.addonsSnapshot?.laundryLoads, urgentBonus: a.urgentBonus,
+          payOverrideCents: a.frozenPayOverrideCents ?? null,
         }) : null;
-        const amount = pay?.total ?? Number(job.expectedHours || "0") * CLEANER_HOURLY_RATE + (a.urgentBonus ? 10 : 0);
+        // 3B M3 (OA-3): a frozen pay override replaces the base of this rule too.
+        const cancelBase = a.frozenPayOverrideCents != null
+          ? a.frozenPayOverrideCents / 100
+          : Number(job.expectedHours || "0") * CLEANER_HOURLY_RATE;
+        const amount = pay?.total ?? cancelBase + (a.urgentBonus ? 10 : 0);
         await tx
           .insert(payouts)
           .values({

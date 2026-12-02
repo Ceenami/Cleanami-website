@@ -1,6 +1,6 @@
 import "server-only";
 import type Stripe from "stripe";
-import type { RentalCharge } from "@/lib/pricing/rental-charge";
+import { chargeCollectsNothing, type RentalCharge } from "@/lib/pricing/rental-charge";
 import { verifySettledPayment } from "./verify-settled-payment";
 
 /** Call while holding the job row lock. Cron and cancellation use the same
@@ -11,7 +11,7 @@ export async function authorizeRentalCharge(
   customerId: string,
   charge: RentalCharge,
 ) {
-  if (charge.skippedPayment) throw new Error("A complimentary clean cannot be authorized");
+  if (chargeCollectsNothing(charge)) throw new Error("A complimentary clean cannot be authorized");
   const methods = await stripe.paymentMethods.list({ customer: customerId, type: "card" });
   if (!methods.data.length) throw new Error("No saved payment method found for this customer");
   const intent = await stripe.paymentIntents.create({

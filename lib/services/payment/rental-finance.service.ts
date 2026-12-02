@@ -4,9 +4,8 @@ import { RentalFinanceError } from "./rental-finance-error";
 import { db } from "@/db";
 import { jobs, payouts, jobsToCleaners } from "@/db/schemas";
 import { eq, sql } from "drizzle-orm";
-import { PricingService } from "@/lib/services/pricing.service";
-import { buildRentalCharge, rentalJobPricingInput, readRentalCharge, type RentalCharge } from "@/lib/pricing/rental-charge";
-import { rentalQuoteRefusal } from "@/lib/pricing/rental-quote-refusal";
+import { promoAllowed, readRentalCharge, type RentalCharge } from "@/lib/pricing/rental-charge";
+import { priceRentalJob } from "@/lib/services/pricing/rental-price.service";
 import { resolvePromoCodeById } from "@/lib/services/promo-code.service";
 import { computeCleanerPay } from "@/lib/pricing/cleaner-pay";
 import { getStripe } from "@/lib/stripe/get-stripe";
@@ -48,15 +47,15 @@ export async function ensureJobFinance(jobId: string) {
       job.serviceType !== "vacation_rental_subscription" || job.jobSource === "manual" || job.property.customer.skipPayment)
     throw new RentalFinanceError("Financial job scope or billing exception requires management review");
   if (job.paymentIntentId || job.paymentStatus) throw new RentalFinanceError("Enrolled job has an incompatible historical payment; reconcile before billing");
-  const input = rentalJobPricingInput(requireServiceableProperty(job.property), job.subscription.durationMonths, job.addonsSnapshot);
-  // Issued add-ons, not today's edited laundry/pet settings.
-  input.laundryService = job.addonsSnapshot?.laundryType as typeof input.laundryService ?? input.laundryService;
-  input.laundryLoads = job.addonsSnapshot?.laundryLoads ?? input.laundryLoads;
-  input.petsAllowed = job.addonsSnapshot?.petsAllowed ?? input.petsAllowed;
-  const price = await new PricingService().calculatePrice(input);
-  const refusal = rentalQuoteRefusal(price, input); if (refusal) throw new RentalFinanceError(refusal);
-  const quote = readRentalCharge(job.rentalCharge) ?? buildRentalCharge(price, job.addonsSnapshot, false);
-  if (!job.rentalCharge && job.promoCodeId) {
+  // 3B M3: the shared price source (engine, legacy column or override rows),
+  // priced on the issued add-ons, not today's edited laundry/pet settings.
+  const priced = await priceRentalJob({ property: requireServiceableProperty(job.property), months: job.subscription.durationMonths,
+    snapshot: job.addonsSnapshot, jobId, cleanStart: job.checkInTime, hasPromo: !job.rentalCharge && !!job.promoCodeId, issuedAddons: true });
+  const input = priced.input;
+  if (priced.refusal) throw new RentalFinanceError(priced.refusal);
+  const quote = readRentalCharge(job.rentalCharge) ?? priced.candidate(false);
+  // A $0 or whole-job override never takes a promo (FR-A9.2, FR-A9.4).
+  if (!job.rentalCharge && job.promoCodeId && promoAllowed(quote)) {
     const { evaluation } = await resolvePromoCodeById(job.promoCodeId, quote.amountCents, job.property.customer.email);
     if (!evaluation.valid) throw new RentalFinanceError("The selected promo needs review before accepting a financial quote");
     quote.chargeAmountCents = evaluation.finalAmountCents;
@@ -189,7 +188,7 @@ export async function cancelFinancialJob(jobId: string, source: "customer" | "ad
         throw new RentalFinanceError("Accepted working-pay terms are missing; review before financial cancellation");
       return { assignment: a, pay: computeCleanerPay({ expectedHours: Number(job.expectedHours),
       hourlyRateCents: a.frozenHourlyRateCents, role: a.role, laundryLoads: job.addonsSnapshot?.laundryLoads,
-      urgentBonus: a.urgentBonus, settlement: "late_cancellation" }) };
+      urgentBonus: a.urgentBonus, settlement: "late_cancellation", payOverrideCents: a.frozenPayOverrideCents ?? null }) };
     });
     const contract = (await financeContract(f.subscription_id, tx))!;
     if (contract.entitlement_id) await entitlement(contract.entitlement_id, tx, true);
@@ -202,17 +201,18 @@ export async function cancelFinancialJob(jobId: string, source: "customer" | "ad
       laundryBonusAmount: pay.laundryBonus?.toFixed(2) ?? null, status: "pending" }).onConflictDoNothing({ target: [payouts.jobId, payouts.cleanerId] });
     await tx.execute(sql`insert into rental_finance_audit(identity,job_id,actor,action,reason,details)
       values(${`cancellation:${jobId}`},${jobId}::uuid,${actor},'record_cancellation',${late ? "Customer cancellation inside 24 hours" : "Fee-free cancellation"},
-      ${json({ source, acceptedOffers: accepted, payouts: terms.map(({ assignment, pay }) => ({ cleanerId: assignment.cleanerId, role: assignment.role, rateCents: assignment.frozenHourlyRateCents, expectedHours: job.expectedHours, laundryLoads: job.addonsSnapshot?.laundryLoads ?? 0, urgentBonus: assignment.urgentBonus, cents: Math.round(pay.total * 100) })) })}) on conflict do nothing`);
+      ${json({ source, acceptedOffers: accepted, payouts: terms.map(({ assignment, pay }) => ({ cleanerId: assignment.cleanerId, role: assignment.role, rateCents: assignment.frozenHourlyRateCents, payOverrideCents: assignment.frozenPayOverrideCents ?? null, expectedHours: job.expectedHours, laundryLoads: job.addonsSnapshot?.laundryLoads ?? 0, urgentBonus: assignment.urgentBonus, cents: Math.round(pay.total * 100) })) })}) on conflict do nothing`);
     // Keep assignment/pay history. Offer invalidation and authorization derive
     // from canceled status; no timer may now turn standby into working pay.
     await tx.execute(sql`update assignment_offers set state='revoked',revoked_at=clock_timestamp(),reason='job_canceled' where job_id=${jobId}::uuid and state in('pending','accepted')`);
     await financeNotice(tx, `cancel:${jobId}`, f.customer_id, jobId, late ? "Clean late canceled" : "Clean canceled",
-      [...(noticeLine ? [noticeLine] : []), late ? `Late-cancellation fee assessed: $${(f.quote.chargeAmountCents / 100).toFixed(2)}. See the job portal for its current collection, waiver or refund status.` : "No late-cancellation fee.",
+      [...(noticeLine ? [noticeLine] : []), late && f.quote.chargeAmountCents > 0 ? `Late-cancellation fee assessed: $${(f.quote.chargeAmountCents / 100).toFixed(2)}. See the job portal for its current collection, waiver or refund status.` : "No late-cancellation fee.",
         ...(contract.entitlement_id ? ["Your unused first-clean prepayment remains available for this property."] : []), "The clean was canceled, not completed."]);
     return { late, count: paid.length, already: false };
   });
   let charged = false;
-  if (result.late) {
+  // A $0 override receipt has no fee to collect: no operation, no PaymentIntent (FR-A9.4).
+  if (result.late && f.quote.chargeAmountCents > 0) {
     try {
       const identity = `late:${jobId}`;
       if (!(await operation(identity))) {
@@ -227,6 +227,6 @@ export async function cancelFinancialJob(jobId: string, source: "customer" | "ad
   }
   return { jobId, lateCancel: result.late, cleanersReleased: result.already ? 0 : result.count,
     customerCharged: charged, cleanerPaid: false,
-    message: result.late ? `Clean late canceled. Fee ${charged ? "collected" : "pending or requiring payment review"}; accepted working-cleaner payouts are recorded separately.${prepaid ? " Unused prepayment is preserved." : ""}`
+    message: result.late ? `Clean late canceled. Fee ${f.quote.chargeAmountCents === 0 ? "not charged (this clean was priced at $0.00)" : charged ? "collected" : "pending or requiring payment review"}; accepted working-cleaner payouts are recorded separately.${prepaid ? " Unused prepayment is preserved." : ""}`
       : `Clean canceled without a late fee.${prepaid ? " Unused first-clean prepayment is preserved." : ""}` };
 }

@@ -940,7 +940,7 @@ export async function completeResidentialBooking(
             petsAllowed: form.petsAllowed ?? false,
           },
           checkInTime: quote.arrival,
-          subscriptionStart: quote.arrival,
+          drainDue: false,
           hotTubTimeAdditions,
         });
 

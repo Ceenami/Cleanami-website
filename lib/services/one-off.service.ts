@@ -8,7 +8,7 @@ import { insertIssuedJobs } from "@/lib/services/job-execution-contract";
 import { randomUUID } from "crypto";
 import { db } from "@/db";
 import { customers, jobs, properties } from "@/db/schemas";
-import { PricingService } from "@/lib/services/pricing.service";
+import { priceRentalQuote } from "@/lib/services/pricing/rental-price.service";
 import { rentalQuoteRefusal } from "@/lib/pricing/rental-quote-refusal";
 import { buildJobStaffingUpdate } from "@/lib/pricing/apply-job-staffing";
 import { loadHotTubTimeAdditions } from "@/lib/pricing/hot-tub-time";
@@ -170,22 +170,19 @@ async function priceOneOffCents(
   }
   if (scope?.purpose)
     return { ok: false, error: "Move-In and Move-Out cleans require a residential booking." };
-  const pricing = new PricingService();
-  const priceDetails = await pricing.calculatePrice({
-    bedrooms: property.bedCount,
-    bathrooms: Number(property.bathCount),
-    sqft: property.sqFt ?? 0,
-    laundryService: property.laundryType,
-    laundryLoads: property.laundryLoads,
-    hasHotTub: property.hasHotTub,
-    hotTubService: property.hotTubServiceLevel,
-    hotTubDrain: property.hotTubDrain,
-    hotTubDrainCadence: property.hotTubDrainCadence,
-    // Include pet pricing for one-off bookings.
-    petsAllowed: property.petsAllowed,
-    subscriptionMonths: 1,
-    priceOverrideCents: property.priceOverrideCents,
-  } as any);
+  // 3B M3 (M3-Q8, M3-Q10): the shared rental price source. An extra clean is
+  // charged up front at booking, so it is priced on the booking day (the same day
+  // the book page shows), with this unit's live overrides; no drain.
+  const quote = await priceRentalQuote({ property, months: 1 });
+  if (!quote.resolved || quote.resolved.mode === "overrides") {
+    if (quote.refusal) return { ok: false, error: quote.refusal };
+    const amountCents = quote.resolved!.amountCents;
+    if (amountCents === 0)
+      return { ok: false, error: "This unit's agreed price is $0.00. Please contact CleanNami to schedule an extra clean." };
+    return { ok: true, amountCents };
+  }
+  // Engine and legacy modes: today's checks and message order, unchanged.
+  const priceDetails = quote.legacy ?? quote.engine;
 
   if (priceDetails.pricingUnavailable || priceDetails.isCustomQuote) {
     return { ok: false, error: CUSTOM_QUOTE_EXISTING_PROPERTY_MESSAGE };
@@ -561,7 +558,8 @@ export async function bookOneOffClean(
             petsAllowed: property.petsAllowed,
           },
           checkInTime: arrival,
-          subscriptionStart: arrival,
+          // Extra cleans never carry the periodic drain (unchanged; M3-Q8).
+          drainDue: false,
           hotTubTimeAdditions,
         });
   } catch (err) {

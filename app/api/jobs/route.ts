@@ -357,7 +357,8 @@ export async function POST(request: NextRequest) {
             petsAllowed: property.petsAllowed,
           },
           checkInTime: arrival,
-          subscriptionStart: arrival,
+          // Manual jobs never carry the periodic drain (unchanged).
+          drainDue: false,
           hotTubTimeAdditions,
         });
   } catch (err) {

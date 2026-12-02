@@ -86,6 +86,7 @@ function calculateExpectedPay(
   residentialRateCents?: number | null,
   residentialPricing?: unknown,
   assignmentTerms?: unknown,
+  payOverrideCents: number | null = null,
 ): number {
   if (role === "backup") return 0;
   const hours = parseFloat(expectedHours || "0");
@@ -98,8 +99,12 @@ function calculateExpectedPay(
       role,
       urgentBonus,
       laundryLoads,
+      payOverrideCents: null,
     }).total;
   }
+  // 3B M3: a frozen pay override replaces base pay (same function as the payout).
+  if (payOverrideCents != null)
+    return computeCleanerPay({ expectedHours: hours, hourlyRateCents: null, role, urgentBonus, laundryLoads, payOverrideCents }).total;
   let pay = hours * CLEANER_HOURLY_RATE;
 
   if (urgentBonus) {
@@ -151,6 +156,7 @@ export async function getCleanerUpcomingJobs(
       urgentBonus: jobsToCleaners.urgentBonus,
       hourlyRateCents: cleaners.hourlyRateCents,
       frozenHourlyRateCents: jobsToCleaners.frozenHourlyRateCents,
+      frozenPayOverrideCents: jobsToCleaners.frozenPayOverrideCents,
       residentialPayTerms: jobsToCleaners.residentialPayTerms,
     })
     .from(jobsToCleaners)
@@ -289,6 +295,7 @@ export async function getCleanerUpcomingJobs(
           : undefined,
         assignment.addonsSnapshot?.residentialPricing,
         assignment.residentialPayTerms,
+        assignment.frozenPayOverrideCents ?? null,
       ),
       role: mapRole(assignment.role, assignment.isTeamLeader),
       urgentBonus: assignment.urgentBonus ?? false,

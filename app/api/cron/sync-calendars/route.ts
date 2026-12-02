@@ -126,6 +126,15 @@ export async function GET(request: Request) {
       console.error("Calendar review notices error:", reviewError);
     }
 
+    // 3B M3 FR-A10.4: overdue hot-tub drains (one admin alert per transition).
+    try {
+      const { checkOverdueDrains } = await import("@/lib/services/pricing/drain-overdue.service");
+      const drains = await checkOverdueDrains();
+      console.log(`✓ Drain cadence: ${drains.checked} units, ${drains.flagged} newly overdue, ${drains.cleared} cleared`);
+    } catch (drainError) {
+      console.error("Drain overdue check error:", drainError);
+    }
+
     // After the sync completes, run the in-repo assignment engine (replaces the
     // former Supabase `job-assignment-engine` edge function).
     try {

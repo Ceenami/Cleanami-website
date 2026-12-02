@@ -347,6 +347,34 @@ export function sendCalendarReviewEmail(params: {
   );
 }
 
+/** 3B M3 FR-A9.5: notice before an accepted price cutover takes effect (>= 7 days). */
+export function sendPriceChangeNoticeEmail(params: {
+  to: string;
+  name?: string;
+  unit: string;
+  effectiveFrom: string;
+  oldPerClean: string;
+  newPerClean: string;
+}): Promise<SendResult> {
+  return sendTransactionalEmail(
+    params.to,
+    "Your cleaning price is changing",
+    {
+      previewText: `Your per-clean price for ${params.unit} changes on ${params.effectiveFrom}.`,
+      heading: "Your cleaning price is changing",
+      greeting: params.name ? `Hi ${params.name},` : "Hi there,",
+      bodyLines: [
+        `As agreed, the per-clean price for ${params.unit} changes from ${params.oldPerClean} to ${params.newPerClean} for cleans on or after ${params.effectiveFrom}.`,
+        "Cleans before that date, and any clean already billed, keep their current price.",
+        "Questions? Reply to this email and we will help.",
+      ],
+      ctaLabel: "View your properties",
+      ctaUrl: `${APP_URL}/customer/properties`,
+    },
+    { trigger: "price_change_notice" },
+  );
+}
+
 export function sendPaymentFailedEmail(params: {
   to: string;
   name?: string;

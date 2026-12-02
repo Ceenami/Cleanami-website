@@ -6,6 +6,7 @@ import { PropertyDetailesRightColumn } from "@/components/dashbboard/admin/prope
 import { CHECKLISTS_BUCKET, createSignedUrls } from "@/lib/storage/signed-url";
 import { PropertyEditForm } from "@/components/dashbboard/admin/properties/PropertyEditForm";
 import { PropertyCleanerRoster } from "@/components/dashbboard/admin/properties/PropertyCleanerRoster";
+import { PropertyOverridesPanel } from "@/components/dashbboard/admin/properties/PropertyOverridesPanel";
 import { RequestPropertyChangeCard } from "@/components/dashbboard/admin/properties/RequestPropertyChangeCard";
 import PropertyDetailsLeftColumn from "@/components/dashbboard/admin/properties/PropertyDetailsLeftColumn";
 import { PropertyHeader } from "@/components/dashbboard/admin/properties/PropertyHeader";
@@ -134,6 +135,9 @@ export default async function Page({
               <PropertyRestockingSummary propertyId={propertyDetails.id} />
               <PropertyEditForm property={propertyDetails} />
               <PropertyCleanerRoster propertyId={propertyDetails.id} />
+              {propertyDetails.serviceType === "vacation_rental_subscription" && (
+                <PropertyOverridesPanel propertyId={propertyDetails.id} />
+              )}
               <PropertyExclusions propertyId={propertyDetails.id} />
               <PropertyAssignmentPolicy propertyId={propertyDetails.id} />
               <PropertyDetailesRightColumn

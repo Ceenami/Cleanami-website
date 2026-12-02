@@ -8,6 +8,7 @@ import {
 import { format } from "date-fns";
 import { PricingUploadModal } from "@/components/dashbboard/admin/ui/PricingUploadModal";
 import { FirstCleanDiscountControl } from "@/components/dashbboard/admin/ui/FirstCleanDiscountControl";
+import { CutoverReview } from "@/components/dashbboard/admin/ui/CutoverReview";
 import { PRICING_BUCKET, createSignedUrls } from "@/lib/storage/signed-url";
 import { getFirstCleanDiscountPercent } from "@/lib/pricing/first-clean-discount";
 
@@ -47,6 +48,8 @@ export default async function AdminPricingPage() {
           View active rates and upload new pricing CSVs for each category.
         </p>
       </div>
+
+      <CutoverReview />
 
       <div>
         <h2 className="text-xl font-semibold text-gray-900 mb-4">Upload History (Last 10)</h2>

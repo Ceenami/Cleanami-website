@@ -15,6 +15,7 @@ import { ICalService } from "@/lib/services/iCal/ical.service";
 import { readinessOf } from "./units.service";
 import { markAccountActive } from "./accounts.service";
 import { PortfolioError, priorRequest, writeAdminAudit } from "./audit";
+import { loadPriceOverrides } from "@/lib/services/pricing/rental-price.service";
 
 /**
  * Phase 3B M1 activation (PRD FR-A2.9/FR-A2.10; D01.3a-c, N-A2, N-A5, S23 §01).
@@ -87,6 +88,11 @@ export async function startFirstActivation(customerId: string, propertyId: strin
   if (await activationKind(customerId) !== "first") throw new PortfolioError("Your account is already funded; activate this unit without a payment.", 409);
   if (!newRentalFinancePolicy()) throw new PortfolioError("Unit activation is not available yet. Contact CleanNami.", 503);
   const form = await unitActivationForm(customerId, propertyId, subscriptionMonths);
+  // 3B M3 (M3-Q9): the first-clean checkout prices the public engine. A unit with
+  // an agreed price is activated by the office so the customer is never shown one
+  // number and charged another. Accepted checkouts keep their terms (completion).
+  if ((await loadPriceOverrides(propertyId, null)).length)
+    throw new PortfolioError("This unit has an agreed price. CleanNami will activate it with you.", 409);
   const result = await createPaymentIntentForSignup(form);
   if (result.error || !result.clientSecret) throw new PortfolioError(result.error ?? "Could not start payment.", 409);
   return result;
