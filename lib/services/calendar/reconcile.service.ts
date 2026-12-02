@@ -102,7 +102,11 @@ export async function reconcileUnitCalendar(input: { context: CalendarSyncContex
     // replacement (reviews, never cancellations), exactly as the preview flow would.
     return applyFeedChangeInternal({ property: found, url, actor: "property-edit", context: input.context, now: input.now });
   }
-  if (!feed) feed = await insertFeed(db, { propertyId: found.id, url, source: "unknown", actor: "sync" });
+  if (!feed) {
+    // Two first syncs can race (cron and "Sync now"); the loser uses the winner's feed.
+    try { feed = await insertFeed(db, { propertyId: found.id, url, source: "unknown", actor: "sync" }); }
+    catch (error) { feed = await activeFeed(found.id); if (!feed) throw error; }
+  }
   return runPass({ property: found, feed, context: input.context, now: input.now });
 }
 
@@ -335,9 +339,18 @@ async function computeChange(property: UnitProperty, url: string, now: Date) {
   return { old, got, matches, oldPlanned, future, preview: { ...preview, token }, handling, jobsNow };
 }
 
+/**
+ * The server fetches this URL, so only public https hosts are accepted: no IP
+ * literals, localhost or single-label/internal names (SSRF). Responses are capped,
+ * time-limited and never echoed (fetch-calendar.ts).
+ */
 export async function assertCalendarUrl(url: string) {
   const value = url.trim().replace(/^webcal:\/\//i, "https://");
-  if (!/^https:\/\/[^\s/]+\/?\S*$/i.test(value) || value.length > 2000) throw new CalendarError("Enter the calendar's https:// (or webcal://) link.", 400);
+  let host = "";
+  try { const u = new URL(value); if (u.protocol === "https:" && !u.username && !u.password) host = u.hostname.toLowerCase(); } catch { /* invalid */ }
+  const internal = !host || !host.includes(".") || /^\[|^\d{1,3}(\.\d{1,3}){3}$/.test(host)
+    || /(^|\.)(localhost|local|internal|intranet|lan|home|corp)$/.test(host);
+  if (internal || value.length > 2000) throw new CalendarError("Enter the calendar's public https:// (or webcal://) link.", 400);
   return value;
 }
 
