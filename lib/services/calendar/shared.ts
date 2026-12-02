@@ -9,12 +9,15 @@ export class CalendarError extends Error {
   }
 }
 
-/** T-53: Drizzle wraps driver errors; the RAISE text is on the cause chain. */
+/**
+ * T-53: Drizzle wraps driver errors ("Failed query: <sql> params: ..."); the RAISE
+ * text is on the cause chain. Returns the innermost real message, never the SQL.
+ */
 export function errorChainText(error: unknown): string {
-  const parts: string[] = [];
+  let found = "";
   for (let e: unknown = error, depth = 0; e && depth < 5; e = (e as { cause?: unknown }).cause, depth++)
-    if (e instanceof Error) parts.push(e.message);
-  return parts.join(" | ") || "Unknown error";
+    if (e instanceof Error && e.message && !/^Failed query:/.test(e.message)) found = e.message;
+  return found.slice(0, 300) || "The database refused the change";
 }
 
 /** "Unit 4B · 1510 Orange Tree Dr" for a unit, the address for a house. */

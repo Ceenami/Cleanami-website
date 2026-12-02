@@ -101,7 +101,9 @@ ALTER TABLE public.calendar_job_links ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.calendar_job_links FROM PUBLIC, anon, authenticated;
 
 -- Every calendar job gets its link in the same transaction as its insert, whatever
--- path created it. The raw key is the legacy composite without its `_<ISO>` suffix.
+-- path created it. The raw key is the composite without its `_<ISO>` suffix and, for
+-- jobs created from 3B on, without the `~<property id>` that keeps the globally unique
+-- column distinct when two units' feeds share a UID (IC-16). Mirrors rawKeyFromComposite().
 -- Only job_source 'ical': jobs.calendar_event_uid is NOT NULL, so manual, one-off and
 -- residential jobs carry synthetic UIDs that must never be read as reservations (T-08).
 CREATE OR REPLACE FUNCTION public.link_calendar_job() RETURNS trigger
@@ -110,7 +112,7 @@ BEGIN
   INSERT INTO public.calendar_job_links (job_id, property_id, feed_id, raw_key)
   VALUES (NEW.id, NEW.property_id,
     (SELECT f.id FROM public.calendar_feeds f WHERE f.property_id = NEW.property_id AND f.state = 'active'),
-    regexp_replace(NEW.calendar_event_uid, '_[^_]*$', ''))
+    regexp_replace(NEW.calendar_event_uid, '(~[0-9a-f-]{36})?_[^_]*$', ''))
   ON CONFLICT (job_id) DO NOTHING;
   RETURN NULL;
 END $$;
@@ -145,7 +147,7 @@ ON CONFLICT (property_id) WHERE state = 'active' DO NOTHING;
 
 -- 7. Backfill links for every existing calendar (job_source 'ical') job.
 INSERT INTO public.calendar_job_links (job_id, property_id, feed_id, raw_key)
-SELECT j.id, j.property_id, f.id, regexp_replace(j.calendar_event_uid, '_[^_]*$', '')
+SELECT j.id, j.property_id, f.id, regexp_replace(j.calendar_event_uid, '(~[0-9a-f-]{36})?_[^_]*$', '')
 FROM public.jobs j
 LEFT JOIN public.calendar_feeds f ON f.property_id = j.property_id AND f.state = 'active'
 WHERE j.calendar_event_uid IS NOT NULL AND j.property_id IS NOT NULL

@@ -14,7 +14,7 @@ DO $$ BEGIN
       RAISE EXCEPTION '0078 rollback refused: feeds were attached or replaced after 0078';
     END IF;
     IF EXISTS (SELECT 1 FROM public.calendar_job_links l JOIN public.jobs j ON j.id = l.job_id
-               WHERE l.pinned_at IS NOT NULL OR l.raw_key <> regexp_replace(j.calendar_event_uid, '_[^_]*$', '')) THEN
+               WHERE l.pinned_at IS NOT NULL OR l.raw_key <> regexp_replace(j.calendar_event_uid, '(~[0-9a-f-]{36})?_[^_]*$', '')) THEN
       RAISE EXCEPTION '0078 rollback refused: job calendar links were pinned or re-matched';
     END IF;
   END IF;

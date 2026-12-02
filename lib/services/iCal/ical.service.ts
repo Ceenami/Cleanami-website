@@ -396,7 +396,7 @@ export class ICalService {
 
     // Legacy composite (global unique dedupe), now on the reservation key: identity
     // for matching lives in calendar_job_links, filled by trigger with this insert.
-    const calendarEventUid = compositeUid(event.key, getEventJobStartTime(event));
+    const calendarEventUid = compositeUid(event.key, getEventJobStartTime(event), context.propertyId);
 
     return [{
       subscriptionId: context.subscriptionId,

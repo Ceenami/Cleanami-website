@@ -159,11 +159,18 @@ export async function listDiscrepancies(scope: { customerId: string } | { admin:
     createdAt: String(r.created_at), requestedAt: r.requested_at ? String(r.requested_at) : null,
     resolvedAt: r.resolved_at ? String(r.resolved_at) : null, resolutionReason: (r.resolution_reason as string) ?? null,
     jobId: String(r.job_id), jobStatus: String(r.job_status), checkInTime: String(r.check_in_time), checkOutTime: String(r.check_out_time),
-    oldSnapshot: r.old_snapshot as Record<string, unknown>, candidates: (r.candidates as DiscrepancyCandidate[]) ?? [],
+    // Customers see the old dates only; internal reasons and guard text stay with admins.
+    oldSnapshot: customerId ? pickDates(r.old_snapshot) : r.old_snapshot as Record<string, unknown>,
+    candidates: (r.candidates as DiscrepancyCandidate[]) ?? [],
     propertyId: String(r.property_id), unit: unitName({ address: String(r.address), unitLabel: r.unit_label as string | null }),
     buildingLabel: (r.building_label as string) ?? null, pinned: !!r.pinned,
     ...(customerId ? {} : { customerName: String(r.customer_name) }),
   }));
+}
+
+function pickDates(snapshot: unknown): Record<string, unknown> {
+  const s = (snapshot ?? {}) as Record<string, unknown>;
+  return { checkInTime: s.checkInTime ?? null, checkOutTime: s.checkOutTime ?? null };
 }
 
 type Actor = { kind: "customer"; customerId: string } | { kind: "admin"; actorId: string };

@@ -31,8 +31,14 @@ export type CalEventRow = {
 
 export const eventKey = (uid: string, recurrenceId: string) => (recurrenceId ? `${uid}#${recurrenceId}` : uid);
 
-/** Legacy composite stored in jobs.calendar_event_uid (global unique dedupe). */
-export const compositeUid = (key: string, start: Date) => `${key}_${start.toISOString()}`;
+/**
+ * jobs.calendar_event_uid for new calendar jobs: `${key}~${propertyId}_${anchorISO}`.
+ * The column is globally unique (legacy dedupe), so the unit id keeps the same
+ * reservation UID on two units' feeds as two jobs (IC-16). Older rows are
+ * `${uid}_${anchorISO}`. Identity is read with `rawKeyFromComposite` (mirrors 0078 SQL).
+ */
+export const compositeUid = (key: string, anchor: Date, propertyId: string) => `${key}~${propertyId}_${anchor.toISOString()}`;
+export const rawKeyFromComposite = (uid: string) => uid.replace(/(~[0-9a-f-]{36})?_[^_]*$/, "");
 
 const text = (value: unknown): string =>
   typeof value === "string" ? value

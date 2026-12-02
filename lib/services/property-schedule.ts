@@ -17,7 +17,7 @@ import {
 import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import * as ical from "node-ical";
 import { getEventCompositeUid } from "./iCal/ical.service";
-import { eventKey } from "@/lib/calendar/events";
+import { eventKey, rawKeyFromComposite } from "@/lib/calendar/events";
 import {
   normalizedPropertyTimes,
   planPropertySchedules,
@@ -162,7 +162,8 @@ async function snapshot(
       .map((d) => d.jobId),
   ]);
   return {
-    candidates: rows.map((j) => ({ ...j, hasEvidence: evidence.has(j.id), calendarKey: linkKey.get(j.id) ?? null })),
+    candidates: rows.map((j) => ({ ...j, hasEvidence: evidence.has(j.id),
+      calendarKey: linkKey.get(j.id) ?? (j.jobSource === "ical" && j.calendarEventUid ? rawKeyFromComposite(j.calendarEventUid) : null) })),
     overrides: new Set(overridden.map((r) => r.jobId)),
   };
 }

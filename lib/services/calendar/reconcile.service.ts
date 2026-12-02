@@ -41,7 +41,7 @@ import { CalendarError, easternDay, unitName } from "./shared";
  */
 type JobRow = {
   id: string; status: string; check_in_time: Date; check_out_time: Date; payment_intent_id: string | null;
-  payment_status: string | null; calendar_event_uid: string; created_at: Date; raw_key: string;
+  payment_status: string | null; calendar_event_uid: string; created_at: Date; raw_key: string; feed_id: string | null;
   pinned: boolean; started: boolean; staffed: boolean; accepted: boolean;
 };
 type UnitProperty = NonNullable<Awaited<ReturnType<typeof loadUnit>>>;
@@ -60,7 +60,7 @@ async function loadUnit(propertyId: string) {
 async function loadJobs(propertyId: string): Promise<JobRow[]> {
   return rows<JobRow>(await db.execute(sql`
     select j.id, j.status::text status, j.check_in_time, j.check_out_time, j.payment_intent_id, j.payment_status::text payment_status,
-      j.calendar_event_uid, j.created_at, l.raw_key, (l.pinned_at is not null) pinned,
+      j.calendar_event_uid, j.created_at, l.raw_key, l.feed_id, (l.pinned_at is not null) pinned,
       exists(select 1 from evidence_packets e where e.job_id=j.id and e.gps_check_in_timestamp is not null) started,
       exists(select 1 from jobs_to_cleaners x where x.job_id=j.id) staffed,
       exists(select 1 from assignment_offers o where o.job_id=j.id and o.state='accepted') accepted
@@ -228,6 +228,12 @@ async function applyPlan(input: {
     // §8.4.6 / B-D14: gone from a healthy feed (or explicitly cancelled in it).
     for (const job of gone) {
       if (job.pinned || reviews.has(job.id)) continue;
+      // Still linked to a replaced feed: a replacement that did not finish matching it.
+      // FR-A5.1/N-B3: such jobs are reviewed, never canceled automatically.
+      if (job.feed_id && job.feed_id !== input.feedId) {
+        await open(job, "missing_from_new_feed", { reason: "Not matched to the replacement calendar" });
+        continue;
+      }
       if (isRemovable(job)) {
         if (await cancelFromCalendar(job, property)) s.canceled++;
         else await open(job, "missing_assigned", { reason: "Automatic cancellation was refused" });
@@ -401,8 +407,10 @@ async function applyFeedChangeInternal(input: {
       requestId: input.requestId ?? null });
     return { newFeed: feed, changeId: record.id };
   });
+  // Re-read the unit: its URL mirror changed above, and issued-job inserts compare it.
+  const property = (await loadUnit(input.property.id)) ?? input.property;
   const summary = await applyPlan({
-    property: input.property, feedId: newFeed.id, context: input.context, now: input.now, jobsNow: change.jobsNow,
+    property, feedId: newFeed.id, context: input.context, now: input.now, jobsNow: change.jobsNow,
     planned: change.got.planned, previous: [], handling: change.handling, feedChangeId: changeId, matches: change.matches,
   });
   await recordFeedSuccess(newFeed, change.got.events, change.got.source, input.now);
