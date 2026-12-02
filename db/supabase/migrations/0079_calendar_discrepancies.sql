@@ -115,7 +115,8 @@ DROP TRIGGER IF EXISTS guard_calendar_discrepancy ON public.calendar_discrepanci
 CREATE TRIGGER guard_calendar_discrepancy BEFORE UPDATE OR DELETE ON public.calendar_discrepancies
   FOR EACH ROW EXECUTE FUNCTION public.guard_calendar_discrepancy();
 
--- 3. Backfill (FR-A5.3 v1.1, IC-29). Future, not started, still live, never reviewed.
+-- 3. Backfill (FR-A5.3 v1.1, IC-29). Future, not started, still live, never reviewed,
+-- and a real calendar job (the old detector also flagged synthetic-UID manual jobs).
 INSERT INTO public.calendar_discrepancies (property_id, job_id, kind, old_snapshot)
 SELECT DISTINCT ON (j.id) j.property_id, j.id, 'missing_assigned',
   jsonb_build_object('source', '0079_backfill', 'auditAt', a.created_at,
@@ -124,6 +125,7 @@ FROM public.job_operation_audit a
 JOIN public.jobs j ON j.id = a.job_id
 WHERE a.operation = 'calendar_cancellation_review'
   AND j.property_id IS NOT NULL
+  AND j.job_source = 'ical'
   AND j.status::text IN ('unassigned', 'assigned')
   AND j.check_in_time > now()
   AND NOT EXISTS (SELECT 1 FROM public.evidence_packets e WHERE e.job_id = j.id AND e.gps_check_in_timestamp IS NOT NULL)

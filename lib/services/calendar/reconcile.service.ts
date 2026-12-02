@@ -64,7 +64,9 @@ async function loadJobs(propertyId: string): Promise<JobRow[]> {
       exists(select 1 from evidence_packets e where e.job_id=j.id and e.gps_check_in_timestamp is not null) started,
       exists(select 1 from jobs_to_cleaners x where x.job_id=j.id) staffed,
       exists(select 1 from assignment_offers o where o.job_id=j.id and o.state='accepted') accepted
-    from jobs j join calendar_job_links l on l.job_id=j.id where l.property_id=${propertyId}::uuid`)).map((j) => ({
+    from jobs j join calendar_job_links l on l.job_id=j.id
+    -- Calendar jobs only: manual/one-off jobs carry synthetic UIDs (T-08).
+    where l.property_id=${propertyId}::uuid and j.job_source='ical'`)).map((j) => ({
     ...j, check_in_time: new Date(j.check_in_time), check_out_time: new Date(j.check_out_time), created_at: new Date(j.created_at),
   }));
 }

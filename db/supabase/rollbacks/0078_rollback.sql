@@ -1,7 +1,7 @@
 -- Rollback for 0078. OWNER-APPLIED ONLY, after 0079_rollback.
 -- Refuses once 3B calendar data exists that the migration did not derive: a feed
 -- attached or replaced through the app, a re-matched or pinned job link, or a
--- multi-platform listing switched on. Feed event snapshots are derived (the next
+-- multi-platform listing switched on, or calendar audit rows. Feed event snapshots are derived (the next
 -- sync rebuilds them) and are dropped. properties.ical_url was never changed.
 BEGIN;
 SET LOCAL lock_timeout = '5s';

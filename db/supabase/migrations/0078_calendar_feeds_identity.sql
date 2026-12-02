@@ -18,8 +18,8 @@
 --     there is no second copy on jobs to drift.
 -- Behaviour for existing data: every property with a calendar URL gets one active
 -- feed (source 'unknown', create-all, exactly today's behaviour) until the first
--- sync detects its source; every existing calendar job gets a link whose raw_key is
--- its composite UID without the `_<ISO>` suffix.
+-- sync detects its source; every existing calendar job (job_source 'ical') gets a link
+-- whose raw_key is its composite UID without the `_<ISO>` suffix.
 --
 -- Client sources: N-B1, N-B2, N-B5, D01.4a-c, S23 §02 (PRD App. A).
 BEGIN;
@@ -102,6 +102,8 @@ REVOKE ALL ON public.calendar_job_links FROM PUBLIC, anon, authenticated;
 
 -- Every calendar job gets its link in the same transaction as its insert, whatever
 -- path created it. The raw key is the legacy composite without its `_<ISO>` suffix.
+-- Only job_source 'ical': jobs.calendar_event_uid is NOT NULL, so manual, one-off and
+-- residential jobs carry synthetic UIDs that must never be read as reservations (T-08).
 CREATE OR REPLACE FUNCTION public.link_calendar_job() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 BEGIN
@@ -115,7 +117,8 @@ END $$;
 REVOKE ALL ON FUNCTION public.link_calendar_job() FROM PUBLIC, anon, authenticated;
 DROP TRIGGER IF EXISTS link_calendar_job ON public.jobs;
 CREATE TRIGGER link_calendar_job AFTER INSERT ON public.jobs
-  FOR EACH ROW WHEN (NEW.calendar_event_uid IS NOT NULL AND NEW.property_id IS NOT NULL)
+  FOR EACH ROW WHEN (NEW.calendar_event_uid IS NOT NULL AND NEW.property_id IS NOT NULL
+    AND NEW.job_source = 'ical' AND NEW.service_type = 'vacation_rental_subscription')
   EXECUTE FUNCTION public.link_calendar_job();
 
 -- 5. Calendar admin actions are audited in admin_audit_log (0076): feed attach and
@@ -140,12 +143,13 @@ FROM public.properties p
 WHERE p.ical_url IS NOT NULL AND length(trim(p.ical_url)) > 0 AND p.setup_status <> 'archived'
 ON CONFLICT (property_id) WHERE state = 'active' DO NOTHING;
 
--- 7. Backfill links for every existing calendar job.
+-- 7. Backfill links for every existing calendar (job_source 'ical') job.
 INSERT INTO public.calendar_job_links (job_id, property_id, feed_id, raw_key)
 SELECT j.id, j.property_id, f.id, regexp_replace(j.calendar_event_uid, '_[^_]*$', '')
 FROM public.jobs j
 LEFT JOIN public.calendar_feeds f ON f.property_id = j.property_id AND f.state = 'active'
 WHERE j.calendar_event_uid IS NOT NULL AND j.property_id IS NOT NULL
+  AND j.job_source = 'ical' AND j.service_type = 'vacation_rental_subscription'
 ON CONFLICT (job_id) DO NOTHING;
 
 COMMIT;
