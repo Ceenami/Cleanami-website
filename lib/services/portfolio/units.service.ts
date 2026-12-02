@@ -29,7 +29,12 @@ const clean = (v: string | null | undefined) => (v === undefined ? undefined : v
 
 /** Unique-index violations from 0076 become an actionable message (AC-04). */
 function translateUniqueViolation(error: unknown): never {
-  const message = error instanceof Error ? error.message : String(error);
+  // Drizzle wraps the driver error ("Failed query: …"); the constraint name is on
+  // the cause. Read the whole chain so the admin never sees raw SQL.
+  const parts: string[] = [];
+  for (let e: unknown = error, depth = 0; e && depth < 5; e = (e as { cause?: unknown }).cause, depth++)
+    parts.push(e instanceof Error ? e.message : String(e), String((e as { constraint_name?: string }).constraint_name ?? ""));
+  const message = parts.join(" | ");
   if (/properties_group_unit_label|properties_customer_building_unit_label/.test(message))
     throw new PortfolioError("Another live unit already uses this unit number in the same building.", 409);
   if (/properties_customer_external_unit_id/.test(message))
@@ -37,6 +42,14 @@ function translateUniqueViolation(error: unknown): never {
   if (/location_groups_live_address/.test(message))
     throw new PortfolioError("A location group already exists for this address.", 409);
   throw error;
+}
+
+/** HH:MM or HH:MM:SS → HH:MM:SS (the column format the checkout schema reads). */
+function normalizeTime(t: string | null | undefined) {
+  if (t === undefined || t === null) return t;
+  const m = /^([0-1]?[0-9]|2[0-3]):([0-5][0-9])(?::([0-5][0-9]))?$/.exec(t.trim());
+  if (!m) throw new PortfolioError("Enter guest times as HH:MM.", 400);
+  return `${m[1].padStart(2, "0")}:${m[2]}:${m[3] ?? "00"}`;
 }
 
 function factValues(f: UnitFacts) {
@@ -51,8 +64,8 @@ function factValues(f: UnitFacts) {
     ...(f.hotTubDrain !== undefined ? { hotTubDrain: f.hotTubDrain } : {}),
     ...(f.hotTubDrainCadence !== undefined ? { hotTubDrainCadence: f.hotTubDrainCadence } : {}),
     ...(f.petsAllowed !== undefined ? { petsAllowed: f.petsAllowed } : {}),
-    ...(f.defaultCheckInTime !== undefined ? { defaultCheckInTime: f.defaultCheckInTime } : {}),
-    ...(f.defaultCheckOutTime !== undefined ? { defaultCheckOutTime: f.defaultCheckOutTime } : {}),
+    ...(f.defaultCheckInTime !== undefined ? { defaultCheckInTime: normalizeTime(f.defaultCheckInTime) } : {}),
+    ...(f.defaultCheckOutTime !== undefined ? { defaultCheckOutTime: normalizeTime(f.defaultCheckOutTime) } : {}),
     ...(f.iCalUrl !== undefined ? { iCalUrl: clean(f.iCalUrl) } : {}),
     ...(f.entryMethod !== undefined ? { entryMethod: f.entryMethod } : {}),
     ...(f.entryInstructions !== undefined ? { entryInstructions: clean(f.entryInstructions) } : {}),
