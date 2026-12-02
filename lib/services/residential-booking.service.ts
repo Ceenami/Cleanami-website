@@ -1,4 +1,5 @@
 import "server-only";
+import { activateOnPaidBooking } from "@/lib/services/portfolio/accounts.service";
 import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { notificationWorkflowCutoff } from "./notifications/workflow-settings";
 import { bookingConditionReview } from "@/lib/booking/condition-review";
@@ -978,6 +979,8 @@ export async function completeResidentialBooking(
             stripeCustomerId,
             portalAccessEnabled: true,
             updatedAt: new Date(),
+            // 3B M1 (FR-A2.3): a draft/invited account becomes active on its first paid booking.
+            ...activateOnPaidBooking,
           },
         })
         .returning();
