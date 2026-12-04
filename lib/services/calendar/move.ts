@@ -1,11 +1,13 @@
 import "server-only";
 import { db } from "@/db";
-import { assignmentRuns, jobs, jobScheduleRevisions, jobsToCleaners, properties } from "@/db/schemas";
-import { eq, sql } from "drizzle-orm";
+import { jobs, jobScheduleRevisions, jobsToCleaners, properties } from "@/db/schemas";
+import { eq } from "drizzle-orm";
 import type { Schedule } from "@/lib/calendar/events";
 import { notifyCleaner } from "@/lib/services/notifications/notify";
 import { notifyAdmins } from "@/lib/queries/admin-notifications";
 import { errorChainText, easternWhen } from "./shared";
+import { revalidateSameBuildingJob } from "@/lib/services/assignment/same-building";
+import { releaseJobForSchedule } from "@/lib/services/assignment/release-for-schedule";
 
 /**
  * Phase 3B M2, PRD §8.4.3-8.4.4 (N-B2, N-T2). Moves one not-started job to its
@@ -21,6 +23,9 @@ import { errorChainText, easternWhen } from "./shared";
  * the same cron run. Any other refusal is returned so the caller opens a
  * `date_changed_issued` discrepancy; the job is never deleted or re-priced
  * (its frozen receipt is untouched: §8.4.5).
+ *
+ * M4 (FR-A7.6): a cleaner whose same-building day was planned is re-planned first with the new
+ * times (other units kept). If the day no longer fits, only this job is released, as above.
  */
 export type MoveOutcome =
   | { kind: "noop" }
@@ -28,7 +33,7 @@ export type MoveOutcome =
   | { kind: "released"; releasedCleanerIds: string[]; reason: string }
   | { kind: "refused"; reason: string };
 
-const CLEANER_REFUSAL = /unavailable|no_acknowledged_coverage|schedule overlaps|reserved_offer_schedule_conflict|staffed_job_requires_arrival/i;
+const CLEANER_REFUSAL = /unavailable|no_acknowledged_coverage|schedule overlaps|reserved_offer_schedule_conflict|staffed_job_requires_arrival|same_building_day_infeasible/i;
 
 export async function moveCalendarJob(jobId: string, target: Schedule, actor: string, now = new Date()): Promise<MoveOutcome> {
   let from: { start: Date; deadline: Date } | null = null;
@@ -50,7 +55,14 @@ export async function moveCalendarJob(jobId: string, target: Schedule, actor: st
         plannedStart: target.start, plannedDeadline: target.deadline, actor,
       });
       try {
-        await tx.transaction(async (sp) => { await revise(sp); });
+        await tx.transaction(async (sp) => {
+          const sameBuilding = await revalidateSameBuildingJob(sp, {
+            jobId, proposed: { checkInTime: target.start, checkOutTime: target.deadline }, plannedBy: actor,
+          });
+          if (sameBuilding.infeasible.length)
+            throw new Error(`same_building_day_infeasible: ${sameBuilding.infeasible.map((i) => i.reason).join(", ")}`);
+          await revise(sp);
+        });
         return { kind: "moved", keptCleanerIds: [...new Set(assignments.map((a) => a.cleanerId))] };
       } catch (error) {
         const reason = errorChainText(error);
@@ -58,13 +70,9 @@ export async function moveCalendarJob(jobId: string, target: Schedule, actor: st
         const short = (CLEANER_REFUSAL.exec(reason)?.[0] ?? "cleaner_ineligible").toLowerCase();
         try {
           await tx.transaction(async (sp) => {
-            await sp.execute(sql`update assignment_offers set state='revoked',revoked_at=clock_timestamp(),reason='calendar_reschedule'
-              where job_id=${jobId}::uuid and state in ('pending','accepted')`);
-            if (job.status === "assigned") await sp.update(jobs).set({ status: "unassigned", updatedAt: new Date() }).where(eq(jobs.id, jobId));
-            await sp.delete(jobsToCleaners).where(eq(jobsToCleaners.jobId, jobId));
-            await sp.insert(assignmentRuns).values({
-              jobId, outcome: "released", reason: "calendar_reschedule_ineligible", actorId: actor,
-              candidates: assignments.map((a) => ({ cleanerId: a.cleanerId, source: "calendar", reasons: [short], selectedRole: a.role })),
+            await releaseJobForSchedule(sp, {
+              jobId, status: job.status, assignments, actor, offerReason: "calendar_reschedule",
+              runReason: "calendar_reschedule_ineligible", source: "calendar", short,
               context: { from: { start: job.checkInTime, deadline: job.checkOutTime }, to: target },
             });
             await revise(sp);

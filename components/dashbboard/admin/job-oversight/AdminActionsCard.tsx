@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { formatInTimeZone } from 'date-fns-tz';
 import type { JobDetails } from '@/lib/queries/jobs';
 import type { GetAvailableCleanersForJobResponse } from '@/app/api/jobs/[id]/available-cleaners/route';
 
@@ -25,6 +26,8 @@ const ASSIGNABLE_ROLES = [
 
 type AssignableRole = (typeof ASSIGNABLE_ROLES)[number]['value'];
 
+const EASTERN = 'America/New_York';
+
 export function AdminActionsCard({
   job,
   onAction,
@@ -45,8 +48,9 @@ export function AdminActionsCard({
   const [selectedRole, setSelectedRole] = useState<AssignableRole>('primary');
   const [replaceCleanerId, setReplaceCleanerId] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
-  const [newDeadline, setNewDeadline] = useState(
-    job.checkInTime ? new Date(job.checkInTime).toISOString().substring(0, 16) : ''
+  // Eastern wall time, which is what the route reads (the browser's zone is irrelevant).
+  const [newStart, setNewStart] = useState(
+    job.checkInTime ? formatInTimeZone(new Date(job.checkInTime), EASTERN, "yyyy-MM-dd'T'HH:mm") : ''
   );
 
   const isDisabled = job.status === 'canceled' || job.status === 'completed';
@@ -139,24 +143,32 @@ export function AdminActionsCard({
     });
   };
 
-  const handleExtendDeadline = () => {
-    if (!newDeadline) return;
+  const handleChangeStart = () => {
+    if (!newStart) return;
 
     onAction({
-      title: 'Extend Deadline',
-      message: `Extend deadline to ${new Date(newDeadline).toLocaleString()}?`,
-      loadingText: 'Updating deadline…',
+      title: 'Change start time',
+      message: `Change the start to ${newStart.replace('T', ' ')} Eastern? The finish-by time stays the same. Assigned cleaners are notified.`,
+      loadingText: 'Updating start time…',
       confirmButtonText: 'Update',
       confirmButtonClassName: 'bg-teal-600 hover:bg-teal-500',
       onConfirm: async () => {
         const response = await fetch(`/api/jobs/${job.id}/extend-deadline`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ newDeadline }),
+          body: JSON.stringify({ newStart }),
         });
-        if (!response.ok) throw new Error('Failed to extend deadline');
+        const data = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          releasedCleanerIds?: string[];
+        };
+        if (!response.ok) throw new Error(data.error ?? 'Failed to change the start time');
         await queryClient.invalidateQueries({ queryKey: ['job-details', job.id] });
-        toast.success('Deadline updated');
+        toast.success(
+          data.releasedCleanerIds?.length
+            ? 'Start time updated. The cleaner no longer fits and was released; the job is being re-offered.'
+            : 'Start time updated'
+        );
       },
     });
   };
@@ -292,6 +304,8 @@ export function AdminActionsCard({
                       ' - ⛔ hours overlap'}
                     {cleaner.conflictState === 'same_day' &&
                       ' - ⚠ already works this day'}
+                    {cleaner.conflictState === 'same_building' &&
+                      ' - same building today, sequenced'}
                   </option>
                 ))}
               </select>
@@ -397,28 +411,33 @@ export function AdminActionsCard({
 
         <div>
           <label
-            htmlFor="extend-deadline"
+            htmlFor="change-start-time"
             className="block text-sm font-medium text-gray-700 mb-1"
           >
-            Extend Deadline
+            Change start time (Eastern)
           </label>
           <div className="flex rounded-md shadow-sm">
             <input
               type="datetime-local"
-              id="extend-deadline"
-              value={newDeadline}
-              onChange={(e) => setNewDeadline(e.target.value)}
+              id="change-start-time"
+              value={newStart}
+              onChange={(e) => setNewStart(e.target.value)}
               disabled={isDisabled}
               className="flex-1 focus:ring-teal-500 focus:border-teal-500 block w-full rounded-l-md sm:text-sm border-gray-300 disabled:bg-gray-100"
             />
             <button
-              onClick={handleExtendDeadline}
-              disabled={isDisabled || !newDeadline}
+              onClick={handleChangeStart}
+              disabled={isDisabled || !newStart}
               className="-ml-px relative inline-flex items-center px-3 py-2 border border-gray-300 text-sm font-medium rounded-r-md text-gray-700 bg-gray-50 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Update
             </button>
           </div>
+          {job.checkOutTime && (
+            <p className="mt-1 text-xs text-gray-500">
+              Finish by {formatInTimeZone(new Date(job.checkOutTime), EASTERN, 'MMM d, h:mm a')} Eastern (unchanged).
+            </p>
+          )}
         </div>
 
         <button

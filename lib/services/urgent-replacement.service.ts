@@ -21,6 +21,7 @@ import {
   getAvailableCleanersForJob,
 } from "@/lib/queries/cleaners-proximity";
 import { hasScheduleConflict } from "@/lib/services/assignment/schedule-conflict";
+import { prepareSameBuildingAssignment } from "@/lib/services/assignment/same-building";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { toEasternDateString } from "@/lib/time/eastern";
 import { isOfferJob, offerPairedPromotion, dispatchJobOffers } from "./assignment/offers.service";
@@ -91,6 +92,7 @@ async function recordCallOut(cleanerId: string, jobId: string) {
 }
 
 async function getOnCallOpenPoolCleanerIds(
+  jobId: string,
   checkInTime: Date,
   excludeCleanerIds: Set<string>,
   expectedHours?: string | number | null,
@@ -122,6 +124,7 @@ async function getOnCallOpenPoolCleanerIds(
         cleanerId: row.cleanerId,
         checkInTime,
         expectedHours,
+        excludeJobId: jobId,
       })
     )
       continue;
@@ -217,6 +220,7 @@ async function buildUrgentNotificationCleanerIds(
   }
 
   for (const cleanerId of await getOnCallOpenPoolCleanerIds(
+    jobId,
     checkInTime,
     excludeCleanerIds,
     expectedHours,
@@ -729,6 +733,8 @@ export async function acceptUrgentJob(
       const now = new Date();
       urgentBonus = qualifiesForUrgentBonus(job.checkInTime, now);
 
+      // Same-building day (PRD §8.7 A7): store the planned windows the guards verify.
+      await prepareSameBuildingAssignment(tx, { cleanerId, jobId, role: "primary", plannedBy: "urgent-replacement" });
       await tx.insert(jobsToCleaners).values({
         jobId,
         cleanerId,

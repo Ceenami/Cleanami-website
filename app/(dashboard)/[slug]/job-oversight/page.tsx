@@ -7,6 +7,7 @@ import { getCustomerAuth } from "@/lib/customer-auth";
 import { CustomerJobList } from "@/components/customer/CustomerJobList";
 import { toCustomerJobListItem } from "@/lib/customer/job-list";
 import { CalendarReviewPanel } from "@/components/calendar/CalendarReviewPanel";
+import { SameBuildingPanel } from "@/components/dashbboard/admin/job-oversight/SameBuildingPanel";
 
 export default async function Page({
   params,
@@ -61,6 +62,8 @@ export default async function Page({
     <div className="space-y-6">
       {/* 3B M2: client-only, admin-guarded API; nothing added to the SSR payload. */}
       {isAdmin && <CalendarReviewPanel scope="admin" />}
+      {/* 3B M4: same-building switch; client-only, admin-guarded API. */}
+      {isAdmin && <SameBuildingPanel isSuperAdmin={userRole === "super_admin"} />}
       <PrefetchedInfinitePage
         queryKey={["job-oversight"]}
         queryFn={() => getJobsWithDetails({ page: 1, limit: 10, customerId, includeRestockCounts: true })}

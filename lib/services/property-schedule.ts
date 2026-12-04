@@ -26,6 +26,9 @@ import {
   type SchedulePlan,
 } from "@/lib/jobs/property-schedule";
 import { sendPushToCleaner } from "./push.service";
+import { plannedPairs, revalidateSameBuildingJob } from "./assignment/same-building";
+import { releaseJobForSchedule } from "./assignment/release-for-schedule";
+import { notifyAdmins } from "@/lib/queries/admin-notifications";
 
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type Property = typeof properties.$inferSelect;
@@ -257,8 +260,9 @@ export async function savePropertySchedule(input: {
   actor: string;
 }) {
   const { property, patch, prepared, actor } = input;
+  const released = new Map<string, string>();
   try {
-    return await db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       await tx.execute(sql`SET LOCAL lock_timeout = '3s'`);
       const [fresh] = await tx
         .select()
@@ -336,6 +340,14 @@ export async function savePropertySchedule(input: {
             )
         : [];
       const proposed = new Map(plan.changes.map((c) => [c.jobId, c]));
+      // Same-building days (M4, FR-A7.6) are checked by re-planning below, not by this overlap test.
+      const changeTimes = plan.changes.flatMap((c) => [Date.parse(c.start), Date.parse(c.deadline)]).filter(Number.isFinite);
+      const planned = changeTimes.length
+        ? await plannedPairs(tx, cleanerIds, {
+            from: new Date(Math.min(...changeTimes) - 2 * 86_400_000),
+            to: new Date(Math.max(...changeTimes) + 2 * 86_400_000),
+          })
+        : new Set<string>();
       for (const change of plan.changes) {
         const start = Date.parse(change.start),
           end = start + Number(change.expectedHours) * 3600000;
@@ -346,7 +358,9 @@ export async function savePropertySchedule(input: {
             if (
               other.cleanerId !== assignment.cleanerId ||
               other.job.id === change.jobId ||
-              !other.job.checkInTime
+              !other.job.checkInTime ||
+              (planned.has(`${assignment.cleanerId}:${change.jobId}`) &&
+                planned.has(`${assignment.cleanerId}:${other.job.id}`))
             )
               return false;
             const otherStart = proposed.has(other.job.id)
@@ -369,6 +383,34 @@ export async function savePropertySchedule(input: {
         .set(patch)
         .where(eq(properties.id, property.id));
       for (const change of plan.changes) {
+        // FR-A7.6: re-plan a same-building day with the new times; if it no longer fits, release
+        // only this job (N-C4) and let the engine re-offer it. Other days are untouched.
+        const sameBuilding = await revalidateSameBuildingJob(tx, {
+          jobId: change.jobId,
+          proposed: { checkInTime: new Date(change.start), checkOutTime: new Date(change.deadline) },
+          plannedBy: actor,
+        });
+        if (sameBuilding.infeasible.length) {
+          const [current] = await tx.select({ status: jobs.status }).from(jobs).where(eq(jobs.id, change.jobId));
+          const short = `same_building_day_infeasible: ${sameBuilding.infeasible.map((i) => i.reason).join(", ")}`;
+          await releaseJobForSchedule(tx, {
+            jobId: change.jobId,
+            status: current?.status ?? null,
+            assignments: assignments
+              .filter((a) => a.jobId === change.jobId)
+              .map((a) => ({ cleanerId: a.cleanerId, role: a.role })),
+            actor,
+            offerReason: "property_schedule",
+            runReason: "property_schedule_ineligible",
+            source: "property_schedule",
+            short,
+            context: {
+              from: { start: change.beforeStart, deadline: change.beforeDeadline },
+              to: { start: change.start, deadline: change.deadline },
+            },
+          });
+          released.set(change.jobId, short);
+        }
         // Inserting the revision validates and applies its times through a trigger.
         const [revision] = await tx
           .insert(jobScheduleRevisions)
@@ -401,8 +443,11 @@ export async function savePropertySchedule(input: {
             timeStyle: "short",
             timeZone: "America/New_York",
           });
-        const title = "Booking time updated";
-        const message = `Your clean at ${fresh.address} has changed from ${when(change.beforeStart)} to ${when(change.start)} Eastern. Finish by ${when(change.deadline)} Eastern.`;
+        const wasReleased = released.has(change.jobId);
+        const title = wasReleased ? "Removed from a rescheduled clean" : "Booking time updated";
+        const message = wasReleased
+          ? `The clean at ${fresh.address} moved from ${when(change.beforeStart)} to ${when(change.start)} Eastern (finish by ${when(change.deadline)}). It no longer fits your day, so you were released from it. No action is needed.`
+          : `Your clean at ${fresh.address} has changed from ${when(change.beforeStart)} to ${when(change.start)} Eastern. Finish by ${when(change.deadline)} Eastern.`;
         for (const assignment of assignments.filter(
           (a) => a.jobId === change.jobId,
         )) {
@@ -442,8 +487,23 @@ export async function savePropertySchedule(input: {
         propertyId: property.id,
         updatedBookings: plan.changes.length,
         preservedBookings: plan.preserved.length,
+        releasedBookings: [...released.keys()],
       };
     });
+    for (const [jobId, reason] of released) {
+      try {
+        await notifyAdmins({
+          type: "assignment",
+          jobId,
+          url: `/admin/job-oversight/${jobId}`,
+          title: "Property time change released a cleaner",
+          message: `${property.address}: the new property times no longer fit the assigned cleaner's same-building day (${reason}). The job is being re-offered.`,
+        });
+      } catch {
+        console.warn("[property schedule] admin notification unavailable", { jobId });
+      }
+    }
+    return result;
   } catch (error) {
     if (error instanceof ScheduleUpdateError) throw error;
     console.error("[property schedule] Transaction rolled back", error);

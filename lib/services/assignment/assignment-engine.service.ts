@@ -13,6 +13,7 @@ import {
 import { notifyCleaner } from "@/lib/services/notifications/notify";
 import { sendCleanerAssignmentEmail } from "@/lib/services/email.service";
 import { hasScheduleConflict } from "@/lib/services/assignment/schedule-conflict";
+import { prepareSameBuildingAssignment } from "@/lib/services/assignment/same-building";
 import { filterCandidatesBySubmittedAvailability } from "@/lib/services/assignment/submitted-availability";
 import { notifyAdmins } from "@/lib/queries/admin-notifications";
 import {
@@ -411,6 +412,14 @@ export async function assignJob(job: {
 
       for (const member of team) {
         const isLaundryLead = laundryLead?.cleanerId === member.cleanerId;
+        // Same-building day (PRD §8.7 A7): store the planned windows the guards verify.
+        if (team.length === 1)
+          await prepareSameBuildingAssignment(tx, {
+            cleanerId: member.cleanerId,
+            jobId: job.id,
+            role: isLaundryLead ? "laundry_lead" : "primary",
+            plannedBy: "assignment-engine",
+          });
         await tx.insert(jobsToCleaners).values({
           jobId: job.id,
           cleanerId: member.cleanerId,

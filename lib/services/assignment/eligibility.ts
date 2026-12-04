@@ -72,6 +72,8 @@ export async function assignmentEligibility(
       expectedHours: job.expectedHours,
       excludeJobId: jobId,
       rule: "window",
+      role: options?.role,
+      replacing: options?.replaceCleanerId ? [options.replaceCleanerId] : undefined,
     })
   )
     reasons.push("physical_overlap");
@@ -82,6 +84,8 @@ export async function assignmentEligibility(
       checkInTime: job.checkInTime,
       expectedHours: job.expectedHours,
       excludeJobId: jobId,
+      role: options?.role,
+      replacing: options?.replaceCleanerId ? [options.replaceCleanerId] : undefined,
     }))
   )
     reasons.push("same_day_conflict");

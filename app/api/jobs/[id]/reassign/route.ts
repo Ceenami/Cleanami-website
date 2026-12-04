@@ -9,6 +9,7 @@ import {
 import { eq, and, inArray, sql } from "drizzle-orm";
 import { getAdminAuth } from "@/lib/admin-auth";
 import { findScheduleConflict } from "@/lib/services/assignment/schedule-conflict";
+import { prepareSameBuildingAssignment } from "@/lib/services/assignment/same-building";
 import { appendJobNote } from "@/lib/jobs/job-notes";
 import {
   SERVICE_TYPE_LABELS,
@@ -128,12 +129,27 @@ export async function POST(
     let overrideNote: string | null = null;
 
     if (job.checkInTime && cleanerId) {
+      // Who the write below removes first, so a same-building preview does not count them as
+      // teammates of the incoming cleaner (mirrors the delete in the transaction).
+      const replacing = replaceCleanerId
+        ? [replaceCleanerId]
+        : (job.addonsSnapshot?.teamSize ?? 1) <= 1 ||
+            !WORKING_ROLES.includes(role as (typeof WORKING_ROLES)[number])
+          ? (
+              await db.query.jobsToCleaners.findMany({
+                where: and(eq(jobsToCleaners.jobId, id), eq(jobsToCleaners.role, role)),
+                columns: { cleanerId: true },
+              })
+            ).map((a) => a.cleanerId)
+          : [];
       const conflict = await findScheduleConflict({
         cleanerId,
         checkInTime: job.checkInTime,
         expectedHours: job.expectedHours,
         excludeJobId: id,
         rule: "same_day",
+        role,
+        replacing,
       });
 
       if (conflict) {
@@ -265,6 +281,8 @@ export async function POST(
           );
       }
 
+      // Same-building day (PRD §8.7 A7): store the planned windows the guards verify.
+      await prepareSameBuildingAssignment(tx, { cleanerId, jobId: id, role, plannedBy: "admin-reassign" });
       // The cleaner may already be on the job in another role, and (job, cleaner)
       // is the primary key — move them rather than failing the insert.
       await tx

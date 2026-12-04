@@ -9,7 +9,7 @@ import {
   swapRequests,
   payouts,
 } from "@/db/schemas";
-import { and, eq, gte, lte, ne, inArray, asc, desc } from "drizzle-orm";
+import { and, eq, gte, lte, ne, inArray, asc, desc, sql } from "drizzle-orm";
 import { getCleanerJobWindowEnd } from "@/lib/cleaner/planning-window";
 import { CLEANER_HOURLY_RATE } from "@/lib/pricing/staffing-logic";
 import { computeCleanerPay } from "@/lib/pricing/cleaner-pay";
@@ -17,6 +17,7 @@ import { getJobDisplay } from "@/lib/constants/service-type";
 import type { ResidentialPurpose } from "@/lib/constants/residential-purpose";
 import { fromZonedTime } from "date-fns-tz";
 import { easternToday } from "@/lib/cleaner/availability-deadline";
+import { sameBuildingReady } from "@/lib/services/assignment/same-building";
 
 /** Mirrors HOURS_BEFORE_JOB in `lib/queries/cleaner-swap.ts`. */
 const SWAP_CUTOFF_HOURS = 24;
@@ -69,7 +70,19 @@ export type CleanerJobSummary = {
   jobLabel: string | null;
   /** True when the property allows pets — the card shows the item 7 note. */
   petsAllowed: boolean;
+  /**
+   * 3B M4 (FR-A8.2), additive: the unit's building label, and on a day with more than one working
+   * job its order (1-based) and planned window. Null otherwise; older clients ignore them.
+   */
+  buildingLabel?: string | null;
+  sequence?: number | null;
+  plannedStart?: string | null;
+  plannedEnd?: string | null;
 };
+
+function rows<T>(result: unknown): T[] {
+  return (Array.isArray(result) ? result : (result as { rows: T[] }).rows) as T[];
+}
 
 function mapRole(role: string, isTeamLeader: boolean): CleanerJobRole {
   if (role === "laundry_lead") return "laundryLead";
@@ -148,6 +161,7 @@ export async function getCleanerUpcomingJobs(
       expectedHours: jobs.expectedHours,
       addonsSnapshot: jobs.addonsSnapshot,
       propertyAddress: properties.address,
+      buildingLabel: properties.buildingLabel,
       serviceType: jobs.serviceType,
       jobLabel: jobs.jobLabel,
       petsAllowed: properties.petsAllowed,
@@ -229,6 +243,30 @@ export async function getCleanerUpcomingJobs(
     );
   const payoutByJob = new Map(ownPayouts.map((p) => [p.jobId, p]));
 
+  // 3B M4: planned windows (when 0080 is applied) and the order of each multi-job working day.
+  const planRows = (await sameBuildingReady())
+    ? rows<{ job_id: string; planned_start: string; planned_end: string }>(
+        await db.execute(sql`select job_id, planned_start::text, planned_end::text from public.cleaner_job_plans
+          where cleaner_id = ${cleanerId}::uuid and job_id = any(${`{${jobIds.join(",")}}`}::uuid[])`),
+      )
+    : [];
+  const planByJob = new Map(planRows.map((p) => [p.job_id, p]));
+  const sequenceByJob = new Map<string, number>();
+  const byDay = new Map<string, typeof assignments>();
+  for (const a of assignments) {
+    if (!["primary", "laundry_lead"].includes(a.role) || !a.checkInTime) continue;
+    const day = a.checkInTime.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+    byDay.set(day, [...(byDay.get(day) ?? []), a]);
+  }
+  for (const day of byDay.values()) {
+    if (day.length < 2) continue;
+    const startOf = (a: (typeof assignments)[number]) =>
+      planByJob.has(a.jobId) ? Date.parse(planByJob.get(a.jobId)!.planned_start) : a.checkInTime!.getTime();
+    [...day]
+      .sort((a, b) => startOf(a) - startOf(b) || (a.jobId < b.jobId ? -1 : 1))
+      .forEach((a, i) => sequenceByJob.set(a.jobId, i + 1));
+  }
+
   return assignments.map((assignment) => {
     const checkInTime = assignment.checkInTime;
     const isOutsideCutoff = checkInTime
@@ -300,6 +338,14 @@ export async function getCleanerUpcomingJobs(
       role: mapRole(assignment.role, assignment.isTeamLeader),
       urgentBonus: assignment.urgentBonus ?? false,
       teammates: teammatesByJob.get(assignment.jobId) ?? [],
+      buildingLabel: assignment.buildingLabel ?? null,
+      sequence: sequenceByJob.get(assignment.jobId) ?? null,
+      plannedStart: planByJob.has(assignment.jobId)
+        ? new Date(planByJob.get(assignment.jobId)!.planned_start).toISOString()
+        : null,
+      plannedEnd: planByJob.has(assignment.jobId)
+        ? new Date(planByJob.get(assignment.jobId)!.planned_end).toISOString()
+        : null,
     };
   });
 }

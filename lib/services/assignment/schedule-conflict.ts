@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { jobs, jobsToCleaners } from "@/db/schemas";
 import { and, eq, isNotNull, lt, ne, sql, inArray } from "drizzle-orm";
 import { toEasternDateString } from "@/lib/time/eastern";
+import { sameBuildingDayFeasible } from "./same-building";
 
 /**
  * Fallback for a job whose expectedHours was never computed. Mid-range for real
@@ -47,6 +48,15 @@ export type ScheduleConflictInput = {
   excludeJobId?: string;
   /** Defaults to `same_day`, which is the policy. See `ScheduleConflictRule`. */
   rule?: ScheduleConflictRule;
+  /** Working role the cleaner would hold on `excludeJobId`. Defaults to `primary`. */
+  role?: string;
+  /**
+   * Default true: a day the same-building planner can sequence is not a conflict. False returns
+   * the raw conflict so a caller can say "same building, sequenced" instead of "free".
+   */
+  sameBuilding?: boolean;
+  /** Working cleaners on `excludeJobId` the caller is replacing (not counted as teammates). */
+  replacing?: string[];
 };
 
 function toHours(value: string | number | null | undefined): number {
@@ -116,7 +126,7 @@ export async function findScheduleConflict(
       end.setTime(target.checkOutTime.getTime());
   }
 
-  const rows = await db
+  const conflicts = (onlyOtherDays: boolean) => db
     .select({
       jobId: jobs.id,
       checkInTime: jobs.checkInTime,
@@ -141,13 +151,35 @@ export async function findScheduleConflict(
               sql`CASE WHEN ${jobs.serviceType} = 'residential_one_time' THEN GREATEST(${jobs.checkOutTime}, ${jobs.checkInTime} + COALESCE(${jobs.expectedHours}::double precision, ${DEFAULT_EXPECTED_JOB_HOURS}) * interval '1 hour') ELSE ${jobs.checkInTime} + COALESCE(${jobs.expectedHours}::double precision, ${DEFAULT_EXPECTED_JOB_HOURS}) * interval '1 hour' END > ${checkInTime.toISOString()}::timestamptz`,
             ),
         excludeJobId ? ne(jobs.id, excludeJobId) : undefined,
+        onlyOtherDays ? sql`not ${sameDayPredicate}` : undefined,
       ),
     )
     .orderBy(jobs.checkInTime)
     .limit(1);
 
-  const row = rows[0];
+  let row = (await conflicts(false))[0];
   if (!row) return null;
+
+  // Same-building sequential dispatch (PRD §8.7 A7): a day of units in one verified,
+  // dispatch-enabled building that the planner can sequence is neither a policy nor a physical
+  // conflict. Asked only when a conflict was found, so a free day costs nothing more; with the
+  // switch off the answer is always no and the result is today's.
+  // The planner covers only the target's Eastern day: a window overlap with a job on an adjacent
+  // day (across midnight) is still a conflict, as the database guard says.
+  if (
+    excludeJobId &&
+    input.sameBuilding !== false &&
+    (await sameBuildingDayFeasible({
+      cleanerId,
+      jobId: excludeJobId,
+      role: input.role ?? "primary",
+      replacing: input.replacing,
+    }))
+  ) {
+    if (rule === "same_day") return null;
+    row = (await conflicts(true))[0];
+    if (!row) return null;
+  }
 
   return {
     jobId: row.jobId,
