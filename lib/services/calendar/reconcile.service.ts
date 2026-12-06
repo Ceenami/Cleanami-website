@@ -20,7 +20,7 @@ import {
 import { assessFeedHealth } from "@/lib/calendar/health";
 import { matchReplacement, type MatchResult, type OldJob } from "@/lib/calendar/matching";
 import { defaultBlockHandling, effectiveBlockHandling } from "@/lib/calendar/source-rules";
-import { detectFeedSource, normalizeCalendarUrl } from "@/lib/calendar/url";
+import { detectFeedSource, normalizeCalendarUrl, publicCalendarUrl } from "@/lib/calendar/url";
 import { EXECUTION_ZONE } from "@/lib/jobs/execution-policy";
 import type { CalendarFeed, DiscrepancyCandidate } from "@/db/schemas";
 import { activeFeed, duplicateFeedUnit, insertFeed, loadSnapshot, recordFeedFailure, recordFeedSuccess, retireFeed } from "./feeds.service";
@@ -340,17 +340,13 @@ async function computeChange(property: UnitProperty, url: string, now: Date) {
 }
 
 /**
- * The server fetches this URL, so only public https hosts are accepted: no IP
- * literals, localhost or single-label/internal names (SSRF). Responses are capped,
- * time-limited and never echoed (fetch-calendar.ts).
+ * The server fetches this URL, so only public https hosts are accepted (see
+ * `publicCalendarUrl`). Responses are capped, time-limited and never echoed
+ * (fetch-calendar.ts).
  */
 export async function assertCalendarUrl(url: string) {
-  const value = url.trim().replace(/^webcal:\/\//i, "https://");
-  let host = "";
-  try { const u = new URL(value); if (u.protocol === "https:" && !u.username && !u.password) host = u.hostname.toLowerCase(); } catch { /* invalid */ }
-  const internal = !host || !host.includes(".") || /^\[|^\d{1,3}(\.\d{1,3}){3}$/.test(host)
-    || /(^|\.)(localhost|local|internal|intranet|lan|home|corp)$/.test(host);
-  if (internal || value.length > 2000) throw new CalendarError("Enter the calendar's public https:// (or webcal://) link.", 400);
+  const value = publicCalendarUrl(url);
+  if (!value) throw new CalendarError("Enter the calendar's public https:// (or webcal://) link.", 400);
   return value;
 }
 

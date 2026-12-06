@@ -25,3 +25,18 @@ export function detectFeedSource(url: string, uids: readonly string[] = []): Fee
     if (rule.uidDomains.length && uids.length && uids.every((uid) => rule.uidDomains.some((d) => d.test(uid)))) return rule.source;
   return "unknown";
 }
+
+/**
+ * The server fetches calendar URLs, so only public https hosts are accepted: no IP
+ * literals, localhost or single-label/internal names (SSRF), no credentials in the
+ * URL. `webcal://` is read as https. Returns the URL to fetch, or null.
+ * Shared by feed attach/replace and the CSV unit import (FR-A3.6).
+ */
+export function publicCalendarUrl(url: string): string | null {
+  const value = url.trim().replace(/^webcal:\/\//i, "https://");
+  let host = "";
+  try { const u = new URL(value); if (u.protocol === "https:" && !u.username && !u.password) host = u.hostname.toLowerCase(); } catch { /* invalid */ }
+  const internal = !host || !host.includes(".") || /^\[|^\d{1,3}(\.\d{1,3}){3}$/.test(host)
+    || /(^|\.)(localhost|local|internal|intranet|lan|home|corp)$/.test(host);
+  return internal || value.length > 2000 ? null : value;
+}

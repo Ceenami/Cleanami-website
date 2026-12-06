@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CsvUnitImport } from "./CsvUnitImport";
 
 /**
  * Phase 3B M1 admin portfolio panel (FR-A2.1-A2.8, FR-A2.13). Client-only, calls
@@ -41,6 +42,7 @@ export function AdminPortfolioPanel({ customerId }: { customerId: string }) {
         <div>
           <h2 id="portfolio-heading" className="font-semibold text-lg">Portfolio</h2>
           <p className="text-sm text-gray-600">Account: <strong>{c.accountStatus}</strong>{c.invitedAt ? ` · invited ${new Date(c.invitedAt).toLocaleDateString()}` : ""} · {data.unitCount} unit{data.unitCount === 1 ? "" : "s"}</p>
+          <Link className="text-sm text-teal-700 underline" href={`/admin/job-oversight?view=calendar&customer=${customerId}`}>Open this portfolio&apos;s calendar</Link>
         </div>
         {(c.accountStatus === "draft" || c.accountStatus === "invited") && (
           <button type="button" className="px-3 py-2 bg-teal-600 text-white rounded text-sm" onClick={() => act(async () => {
@@ -90,6 +92,7 @@ export function AdminPortfolioPanel({ customerId }: { customerId: string }) {
       </table>
 
       <AddUnit customerId={customerId} groups={groups} onDone={(m) => { setMessage(m); void refresh(); }} />
+      <CsvUnitImport customerId={customerId} onImported={() => void refresh()} />
       <Groups groups={groups} onAct={act} />
       {message && <p role="status" className="text-sm">{message}</p>}
     </section>

@@ -5,6 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { addMonths, format, startOfMonth, endOfMonth } from "date-fns";
 import { CalendarDays, ChevronLeft, ChevronRight, List } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { CALENDAR_STATUS_LABELS } from "@/lib/jobs/calendar-status";
 import { getStatusBadge } from "../../utils";
 import { fromZonedTime, toZonedTime } from "date-fns-tz";
 import { JobCardOperations } from "@/components/operations/JobCardOperations";
@@ -18,7 +20,7 @@ interface CalendarJob {
   warnings: string[];
   operations: AdminJobOperations | null;
   checkInTime: string | null;
-  property: { address: string } | null;
+  property: { address: string; buildingLabel?: string | null; unitLabel?: string | null } | null;
   cleaners: Array<{
     role: string;
     cleaner: { fullName: string } | null;
@@ -27,6 +29,9 @@ interface CalendarJob {
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const focusStyle = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-700";
+
+const unitOf = (p: CalendarJob["property"]) => [p?.buildingLabel, p?.unitLabel].filter(Boolean).join(" · ");
+type PortfolioOverview = { customer: { name: string }; buildings: { buildingLabel: string | null; units: { id: string; buildingLabel: string | null; unitLabel: string | null; address: string }[] }[] };
 
 function CalendarJobCard({ job }: { job: CalendarJob }) {
   return (
@@ -39,6 +44,7 @@ function CalendarJobCard({ job }: { job: CalendarJob }) {
           <p className="font-medium text-gray-900 [overflow-wrap:anywhere]">
             {job.property?.address ?? "Unknown address"}
           </p>
+          {unitOf(job.property) && <p className="text-sm text-gray-700">{unitOf(job.property)}</p>}
           <p className="mt-1 text-sm text-teal-800">{job.serviceLabel}</p>
         </div>
         <span className={`max-w-full rounded-full px-2 py-1 text-xs font-semibold [overflow-wrap:anywhere] ${getStatusBadge(job.status)}`}>
@@ -52,6 +58,19 @@ function CalendarJobCard({ job }: { job: CalendarJob }) {
 }
 
 export const JobCalendarView = () => {
+  // 3B M5 (FR-A6.2; client N-B6 unit/date/status): ?customer=<id> opens one customer's
+  // portfolio (from the Portfolio panel); unit and building filters appear for it.
+  const customerId = useSearchParams().get("customer") ?? "";
+  const [unitFilter, setUnitFilter] = useState("");
+  const [buildingFilter, setBuildingFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const { data: portfolio } = useQuery<PortfolioOverview>({
+    queryKey: ["admin-portfolio", customerId],
+    queryFn: async () => { const r = await fetch(`/api/admin/portfolio/customers/${customerId}`, { cache: "no-store" }); if (!r.ok) throw new Error("load"); return r.json(); },
+    enabled: /^[0-9a-f-]{36}$/i.test(customerId),
+  });
+  const portfolioUnits = portfolio?.buildings.flatMap((b) => b.units) ?? [];
+  const portfolioBuildings = [...new Set(portfolioUnits.map((u) => u.buildingLabel?.trim()).filter(Boolean) as string[])].sort();
   const [currentDate, setCurrentDate] = useState(() =>
     toZonedTime(new Date(), "America/New_York"),
   );
@@ -67,7 +86,7 @@ export const JobCalendarView = () => {
   const today = format(toZonedTime(new Date(), "America/New_York"), "yyyy-MM-dd");
 
   const { data: jobsByDate, isLoading, error } = useQuery({
-    queryKey: ["jobs-calendar", dateKey],
+    queryKey: ["jobs-calendar", dateKey, customerId, unitFilter, buildingFilter, statusFilter],
     queryFn: async () => {
       const params = new URLSearchParams({
         startDate: fromZonedTime(
@@ -76,6 +95,10 @@ export const JobCalendarView = () => {
         endDate: fromZonedTime(
           `${format(endDate, "yyyy-MM-dd")}T23:59:59.999`, "America/New_York",
         ).toISOString(),
+        ...(customerId ? { customerId } : {}),
+        ...(customerId && unitFilter ? { propertyId: unitFilter } : {}),
+        ...(customerId && buildingFilter ? { building: buildingFilter } : {}),
+        ...(statusFilter ? { status: statusFilter } : {}),
       });
       const response = await fetch(`/api/jobs/calendar?${params.toString()}`);
       if (!response.ok) throw new Error("Unable to load calendar jobs");
@@ -129,6 +152,36 @@ export const JobCalendarView = () => {
               <ChevronRight size={20} aria-hidden="true" />
             </button>
           </div>
+        </div>
+        <div className="flex flex-wrap items-end gap-3 text-sm">
+          {customerId && (
+            <p className="w-full text-sm text-gray-700">
+              Portfolio: <strong>{portfolio?.customer.name ?? "…"}</strong>{" "}
+              <Link href="?view=calendar" className={`ml-2 rounded text-teal-800 underline ${focusStyle}`}>Show all customers</Link>
+            </p>
+          )}
+          {customerId && (
+            <label className="flex flex-col">Unit
+              <select value={unitFilter} onChange={(e) => setUnitFilter(e.target.value)} className="min-h-11 rounded border px-2">
+                <option value="">All units</option>
+                {portfolioUnits.map((u) => <option key={u.id} value={u.id}>{[u.buildingLabel, u.unitLabel].filter(Boolean).join(" · ") || u.address}</option>)}
+              </select>
+            </label>
+          )}
+          {customerId && portfolioBuildings.length > 0 && (
+            <label className="flex flex-col">Building
+              <select value={buildingFilter} onChange={(e) => setBuildingFilter(e.target.value)} className="min-h-11 rounded border px-2">
+                <option value="">All buildings</option>
+                {portfolioBuildings.map((b) => <option key={b} value={b}>{b}</option>)}
+              </select>
+            </label>
+          )}
+          <label className="flex flex-col">Status
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="min-h-11 rounded border px-2">
+              <option value="">All statuses</option>
+              {Object.entries(CALENDAR_STATUS_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div role="group" aria-label="Calendar layout" className="inline-flex rounded-lg bg-gray-100 p-1">
@@ -201,7 +254,7 @@ export const JobCalendarView = () => {
                         <span className="hidden w-full min-w-0 space-y-2 xl:block">
                           {day.jobs.slice(0, 2).map((job) => (
                             <span key={job.id} className="block border-l-2 border-teal-600 pl-2 text-xs">
-                              <span className="line-clamp-2 font-medium text-gray-900 [overflow-wrap:anywhere]">{job.property?.address ?? "Unknown address"}</span>
+                              <span className="line-clamp-2 font-medium text-gray-900 [overflow-wrap:anywhere]">{unitOf(job.property) || job.property?.address || "Unknown address"}</span>
                               <span className="mt-1 block break-words text-gray-500">{job.serviceLabel}</span>
                               {!!job.openRestockCount && <span className="mt-1 block font-semibold text-teal-800">Restocking · {job.openRestockCount} open</span>}
                               <span className={`mt-1 inline-block max-w-full rounded px-1 py-0.5 text-[10px] [overflow-wrap:anywhere] ${getStatusBadge(job.status)}`}>{job.status.replaceAll("_", " ")}</span>

@@ -22,6 +22,8 @@ export type UnitFacts = {
   hasHotTub?: boolean; hotTubServiceLevel?: boolean; hotTubDrain?: boolean; hotTubDrainCadence?: Cadence | null;
   petsAllowed?: boolean; defaultCheckInTime?: string | null; defaultCheckOutTime?: string | null; iCalUrl?: string | null;
   entryMethod?: Entry | null; entryInstructions?: string | null; parkingInstructions?: string | null;
+  /** Customer notes (0041); not a credential, but kept out of audit snapshots. */
+  specialInstructions?: string | null;
 };
 export type UnitLabels = { buildingLabel?: string | null; unitLabel?: string | null; externalUnitId?: string | null; locationGroupId?: string | null };
 
@@ -70,18 +72,30 @@ function factValues(f: UnitFacts) {
     ...(f.entryMethod !== undefined ? { entryMethod: f.entryMethod } : {}),
     ...(f.entryInstructions !== undefined ? { entryInstructions: clean(f.entryInstructions) } : {}),
     ...(f.parkingInstructions !== undefined ? { parkingInstructions: clean(f.parkingInstructions) } : {}),
+    ...(f.specialInstructions !== undefined ? { specialInstructions: clean(f.specialInstructions) } : {}),
   };
 }
+
+/** Optional inputs for bulk callers (CSV import, FR-A3.4). */
+export type UnitWriteOptions = {
+  /** Already geocoded (once per distinct address); omit to geocode here. null = could not be verified. */
+  coordinates?: { latitude: number; longitude: number } | null;
+  /** Audit reason, e.g. the import batch and row. */
+  reason?: string;
+  /** B-D9 flag, set at creation (CSV column multi_platform_listing). */
+  multiPlatformListing?: boolean;
+};
 
 /** Audit snapshot without credentials (DEC-017: entry instructions never leave the property row). */
 function auditView(p: typeof properties.$inferSelect) {
   return { setupStatus: p.setupStatus, address: p.address, bedCount: p.bedCount, bathCount: p.bathCount, sqFt: p.sqFt,
     laundryType: p.laundryType, laundryLoads: p.laundryLoads, buildingLabel: p.buildingLabel, unitLabel: p.unitLabel,
-    externalUnitId: p.externalUnitId, locationGroupId: p.locationGroupId, hasICal: !!p.iCalUrl, entryMethod: p.entryMethod };
+    externalUnitId: p.externalUnitId, locationGroupId: p.locationGroupId, hasICal: !!p.iCalUrl, entryMethod: p.entryMethod,
+    multiPlatformListing: p.multiPlatformListing };
 }
 
 /** FR-A2.6/A2.7: admin prepares a unit; missing facts leave it `needs_details`. */
-export async function createUnit(customerId: string, input: { address: string } & UnitFacts & UnitLabels, actor: string, requestId: string) {
+export async function createUnit(customerId: string, input: { address: string } & UnitFacts & UnitLabels, actor: string, requestId: string, options: UnitWriteOptions = {}) {
   const address = input.address.trim();
   if (address.length < 5) throw new PortfolioError("Enter the unit's street address.", 400);
   const prior = await priorRequest(db, requestId);
@@ -91,8 +105,8 @@ export async function createUnit(customerId: string, input: { address: string } 
   }
   // Geocode outside the transaction (network). Unverifiable addresses stay
   // needs-details rather than being guessed.
-  const geocode = await geocodeAddressResult(address);
-  const coordinates = geocode.status === "ok" ? geocode.coordinates : null;
+  const coordinates = options.coordinates !== undefined ? options.coordinates : await geocodeAddressResult(address)
+    .then((geocode) => (geocode.status === "ok" ? geocode.coordinates : null));
   try {
     return await db.transaction(async (tx) => {
       await lockRequest(tx, requestId);
@@ -109,12 +123,13 @@ export async function createUnit(customerId: string, input: { address: string } 
         ...factValues(input),
         buildingLabel: clean(input.buildingLabel) ?? null, unitLabel: clean(input.unitLabel) ?? null,
         externalUnitId: clean(input.externalUnitId) ?? null, locationGroupId: input.locationGroupId ?? null,
+        ...(options.multiPlatformListing !== undefined ? { multiPlatformListing: options.multiPlatformListing } : {}),
         ...(coordinates ? { latitude: String(coordinates.latitude), longitude: String(coordinates.longitude), geocodedAt: new Date() } : {}),
       };
       const status = preActiveStatus(readinessInputOf(values));
       const [created] = await tx.insert(properties).values({ ...values, setupStatus: status }).returning();
       await writeAdminAudit(tx, { actor, entity: "property", entityId: created.id, action: "create_unit", requestId,
-        before: null, after: auditView(created) });
+        reason: options.reason ?? null, before: null, after: auditView(created) });
       return { propertyId: created.id, created: true as const, setupStatus: status };
     });
   } catch (error) { translateUniqueViolation(error); }
@@ -125,7 +140,7 @@ export async function createUnit(customerId: string, input: { address: string } 
  * live unit. Live facts keep going through the existing property edit flow, which
  * propagates schedule changes to issued jobs.
  */
-export async function updateUnit(propertyId: string, patch: UnitFacts & UnitLabels, actor: string, requestId: string) {
+export async function updateUnit(propertyId: string, patch: UnitFacts & UnitLabels, actor: string, requestId: string, options: Pick<UnitWriteOptions, "reason"> = {}) {
   if (await priorRequest(db, requestId)) return { replay: true as const };
   try {
     return await db.transaction(async (tx) => {
@@ -147,7 +162,7 @@ export async function updateUnit(propertyId: string, patch: UnitFacts & UnitLabe
       const [updated] = await tx.update(properties).set({ ...facts, ...labels, setupStatus, updatedAt: new Date() })
         .where(eq(properties.id, propertyId)).returning();
       await writeAdminAudit(tx, { actor, entity: "property", entityId: propertyId, action: "update_unit", requestId,
-        before: auditView(current), after: auditView(updated) });
+        reason: options.reason ?? null, before: auditView(current), after: auditView(updated) });
       return { replay: false as const, setupStatus };
     });
   } catch (error) { translateUniqueViolation(error); }

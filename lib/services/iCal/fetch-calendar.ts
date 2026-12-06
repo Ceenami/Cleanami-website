@@ -34,11 +34,12 @@ async function readCapped(res: Response, maxBytes: number): Promise<string | nul
  * oversize body, unparseable body) comes back as `{ ok: false }` with a reason,
  * so callers never treat an error page or a truncated read as "no bookings".
  */
-export async function fetchCalendarEvents(url: string): Promise<CalendarFetchResult> {
+export async function fetchCalendarEvents(url: string, options: { timeoutMs?: number } = {}): Promise<CalendarFetchResult> {
+  const timeoutMs = options.timeoutMs ?? CALENDAR_FETCH_TIMEOUT_MS;
   let res: Response;
   try {
     res = await fetch(url, {
-      signal: AbortSignal.timeout(CALENDAR_FETCH_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
       cache: "no-store",
       headers: { Accept: "text/calendar, text/plain;q=0.9, */*;q=0.1" },
     });
@@ -47,7 +48,7 @@ export async function fetchCalendarEvents(url: string): Promise<CalendarFetchRes
     return {
       ok: false,
       error: timedOut
-        ? `Calendar feed did not respond within ${CALENDAR_FETCH_TIMEOUT_MS / 1000}s`
+        ? `Calendar feed did not respond within ${timeoutMs / 1000}s`
         : `Calendar feed could not be reached: ${error instanceof Error ? error.message : "unknown error"}`,
     };
   }
@@ -71,7 +72,7 @@ export async function fetchCalendarEvents(url: string): Promise<CalendarFetchRes
     return {
       ok: false,
       error: timedOut
-        ? `Calendar feed did not finish within ${CALENDAR_FETCH_TIMEOUT_MS / 1000}s`
+        ? `Calendar feed did not finish within ${timeoutMs / 1000}s`
         : "Calendar feed download was interrupted",
     };
   }

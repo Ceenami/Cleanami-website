@@ -104,9 +104,15 @@ function render(file, component, data, extra = {}) {
     "@/lib/utils": { cn: (...args) => args.filter(Boolean).join(" ") },
     "@/hooks/useSignOut": { useSignOut: () => () => { } },
     "@/hooks/useCurrentUser": { useCurrentUser: () => ({ data: { role: "admin" } }) },
-    "@/hooks/useNotificationInbox": { useNotificationInbox: () => ({ data, isLoading: false, isFetching: false, isError: false, refetch() { }, markRead: { isPending: false, isError: false, mutate() { } }, ...extra }) },
+    "@/hooks/useNotificationInbox": { useNotificationInbox: () => ({ data, isLoading: false, isFetching: false, isError: false, refetch() { }, markRead: { isPending: false, isError: false, mutate() { } }, markSeen: { isPending: false, isError: false, mutate() { } }, ...extra }) },
   });
   return ReactDOM.renderToStaticMarkup(React.createElement(mod[component]));
+}
+// PATCH /api/notifications reads an optional { ids } body (bell open, fa62405); no body = mark all.
+function patch(body) {
+  const init = { method: "PATCH" };
+  if (body !== undefined) { init.body = typeof body === "string" ? body : JSON.stringify(body); init.headers = { "Content-Type": "application/json" }; }
+  return adminApi.PATCH(new Request("https://example.invalid/api/notifications", init));
 }
 async function run() {
   await setup();
@@ -179,9 +185,20 @@ async function run() {
     const post = id => singleApi.POST(new Request("https://example.invalid"), { params: Promise.resolve({ id }) });
     assert.equal((await post(foreign.id)).status, 404); assert.equal((await row(foreign.id)).isRead, false);
     assert.equal((await post(own.id)).status, 200); assert.equal((await row(own.id)).isRead, true);
-    role = "customer"; assert.equal((await adminApi.GET()).status, 401); assert.equal((await adminApi.PATCH()).status, 401); assert.equal((await post(own.id)).status, 401);
-    role = "admin"; adminSession = null; assert.equal((await adminApi.GET()).status, 401); assert.equal((await adminApi.PATCH()).status, 401); assert.equal((await post(own.id)).status, 401); adminSession = admin;
-    assert.equal((await adminApi.PATCH()).status, 200); assert.equal((await row(foreign.id)).isRead, false);
+    role = "customer"; assert.equal((await adminApi.GET()).status, 401); assert.equal((await patch()).status, 401); assert.equal((await post(own.id)).status, 401);
+    role = "admin"; adminSession = null; assert.equal((await adminApi.GET()).status, 401); assert.equal((await patch()).status, 401); assert.equal((await post(own.id)).status, 401); adminSession = admin;
+    assert.equal((await patch()).status, 200); assert.equal((await row(foreign.id)).isRead, false);
+  });
+  await clearInbox();
+  await test("opening the bell marks only the IDs present at open (SB-01, SB-02, SB-03)", async () => {
+    const seen1 = await notification(admin.id), seen2 = await notification(admin.id), foreign = await notification(superAdmin.id);
+    const later = await notification(admin.id);
+    assert.equal((await patch({ ids: [seen1.id, seen2.id, foreign.id] })).status, 200);
+    assert.equal((await row(seen1.id)).isRead, true); assert.equal((await row(seen2.id)).isRead, true);
+    assert.equal((await row(later.id)).isRead, false, "an alert arriving after open stays unread");
+    assert.equal((await row(foreign.id)).isRead, false, "another admin's row is never marked");
+    assert.equal((await patch("{not json")).status, 400); assert.equal((await patch({ ids: ["not-a-uuid"] })).status, 400);
+    assert.equal((await row(later.id)).isRead, false);
   });
   await clearInbox();
   await test("cleaner availability destination survives writer, reader, API and rendered drawer", async () => {
@@ -204,6 +221,8 @@ async function run() {
       "server-only": {}, "@/db": { db }, "@/db/schemas": schema, "drizzle-orm": require("drizzle-orm"),
       "@/lib/queries/admin-notifications": { notifyAdmins },
       "@/lib/services/assignment/team-roles": {},
+      // 3B M4: dispatch switch off (default) plans nothing.
+      "@/lib/services/assignment/same-building": { prepareSameBuildingAssignment: async () => ({ kind: "not_needed" }) },
       "@/lib/services/notifications/notify": { notifyCleaner },
       "@/lib/services/assignment/eligibility": {},
       "@/lib/services/assignment/offers.service": { isOfferJob: async () => false },
@@ -310,15 +329,25 @@ async function run() {
     }
   });
   await test("shared hook rejects HTTP/network failures and invalidates both admin surfaces after success", async () => {
-    let query, mutation, invalidated, calls = [];
-    const hook = loadUi("hooks/useNotificationInbox.ts", { "@tanstack/react-query": { useQuery: options => { query = options; return {}; }, useMutation: options => { mutation = options; return {}; }, useQueryClient: () => ({ invalidateQueries: input => { invalidated = input; } }) } });
+    let query, mutation, seen, invalidated, calls = [], cache;
+    const mutations = [];
+    const hook = loadUi("hooks/useNotificationInbox.ts", { "@tanstack/react-query": { useQuery: options => { query = options; return {}; }, useMutation: options => { mutations.push(options); return {}; },
+      useQueryClient: () => ({ invalidateQueries: input => { invalidated = input; }, cancelQueries: async () => { }, getQueryData: () => cache, setQueryData: (_k, v) => { cache = v; } }) } });
     hook.useNotificationInbox("admin");
+    [mutation, seen] = mutations;
     global.fetch = async (...args) => { calls.push(args); return { ok: false }; };
     await assert.rejects(query.queryFn(), /Could not load/); await assert.rejects(mutation.mutationFn(), /Could not mark/); assert.equal(invalidated, undefined);
     global.fetch = async (...args) => { calls.push(args); return { ok: true, json: async () => ({ notifications: [], unreadCount: 0 }) }; };
     await mutation.mutationFn(); mutation.onSuccess(); assert.deepEqual(invalidated.queryKey, ["notifications", "admin"]); assert.equal(calls.at(-1)[1].method, "PATCH");
     await mutation.mutationFn(j.id); assert.equal(calls.at(-1)[0], `/api/notifications/${j.id}/mark-read`); assert.equal(calls.at(-1)[1].method, "POST");
+    // SB-07: the badge clears optimistically for the IDs seen at open and rolls back if the write fails.
+    cache = { notifications: [{ id: "a", isRead: false }, { id: "b", isRead: false }, { id: "c", isRead: true }], unreadCount: 5 };
+    const before = cache, context = await seen.onMutate(["a", "c"]);
+    assert.equal(cache.unreadCount, 4); assert.equal(cache.notifications.find(n => n.id === "a").isRead, true); assert.equal(cache.notifications.find(n => n.id === "b").isRead, false);
+    seen.onError(Error("Write failed"), ["a", "c"], context); assert.equal(cache, before);
+    await seen.mutationFn(["a"]); assert.equal(calls.at(-1)[1].method, "PATCH"); assert.deepEqual(JSON.parse(calls.at(-1)[1].body), { ids: ["a"] });
     hook.useNotificationInbox("cleaner"); await query.queryFn(); assert.equal(calls.at(-1)[0], "/api/cleaner/notifications");
+    await assert.rejects(mutations.at(-1).mutationFn(["a"]), /admin-only/);
     global.fetch = async () => { throw Error("Offline"); }; await assert.rejects(query.queryFn(), /Offline/); await assert.rejects(mutation.mutationFn(), /Offline/);
   });
   const channelMocks = {
