@@ -158,6 +158,8 @@ export const jobs = pgTable(
       .where(sql`${table.paymentIntentId} like 'pi\\_%'`),
     index("jobs_status_idx").on(table.status),
     index("jobs_service_type_idx").on(table.serviceType),
+    // 0083 (3B M5, FR-A6.5): one customer's units over a date range.
+    index("jobs_property_check_in_idx").on(table.propertyId, table.checkInTime),
     uniqueIndex("jobs_residential_checkout_attempt_idx").on(
       table.residentialCheckoutAttemptId,
     ),
