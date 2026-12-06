@@ -67,9 +67,21 @@ export function SameBuildingPanel({ isSuperAdmin }: { isSuperAdmin: boolean }) {
         <div>
           <h2 className="font-semibold">Same-building dispatch</h2>
           <p className="text-sm text-gray-600">
-            One cleaner may take several units on one day only inside one verified building that is turned on here,
-            at least 10 minutes apart and within 9 hours. Everything else keeps the one-job-per-day rule.
+            One cleaner may take several units on one day only inside one building, at least 10 minutes apart and
+            within 9 hours. Everything else keeps the one-job-per-day rule.
           </p>
+          <ul className="mt-1 list-disc pl-5 text-sm text-gray-600">
+            <li>
+              <span className="font-medium">Global</span> is the master on/off for the whole site. Off: every cleaner
+              keeps one job per day, whatever the buildings below say.
+            </li>
+            <li>
+              <span className="font-medium">Dispatch</span> picks which buildings take part. Only a verified building
+              can be turned on.
+            </li>
+            <li>Multi-unit days need both: Global on and that building&apos;s Dispatch on.</li>
+            <li>Turning either off unassigns nobody; it applies to new assignments.</li>
+          </ul>
         </div>
         <button
           type="button"
@@ -80,6 +92,16 @@ export function SameBuildingPanel({ isSuperAdmin }: { isSuperAdmin: boolean }) {
           Global: {data.globalOn ? "On" : "Off"}
         </button>
       </div>
+      {!data.globalOn && data.groups.some((g) => g.dispatchEnabled) && (
+        <p className="rounded bg-amber-50 p-2 text-sm text-amber-900">
+          Global is off, so the buildings turned on below have no effect yet. Turn Global on when you are ready.
+        </p>
+      )}
+      {data.globalOn && !data.groups.some((g) => g.dispatchEnabled) && (
+        <p className="rounded bg-amber-50 p-2 text-sm text-amber-900">
+          Global is on, but no building is turned on, so every cleaner still has one job per day.
+        </p>
+      )}
       <table className="w-full text-sm">
         <thead>
           <tr className="text-left text-gray-500">
