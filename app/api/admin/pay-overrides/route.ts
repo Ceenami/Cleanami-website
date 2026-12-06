@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
   if (!auth.isAdmin || !auth.actorId) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
   const propertyId = request.nextUrl.searchParams.get("propertyId") ?? "";
   if (!z.string().uuid().safeParse(propertyId).success) return NextResponse.json({ error: "Invalid unit" }, { status: 400, headers: NO_STORE });
-  try { return NextResponse.json({ overrides: await listPayOverrides(propertyId) }, { headers: NO_STORE }); }
+  try { return NextResponse.json(await listPayOverrides(propertyId), { headers: NO_STORE }); }
   catch (error) { return portfolioErrorResponse(error, "GET /api/admin/pay-overrides"); }
 }
 

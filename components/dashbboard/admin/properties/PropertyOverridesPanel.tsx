@@ -19,8 +19,11 @@ type PayRow = {
   engine_pay_cents: number | null; approver_role: string; created_at: string; revoked_at: string | null;
   revoke_reason: string | null; clean_day: string | null;
 };
+type Clean = { id: string; status: string; starts_at: string | null; price_locked: boolean | null; cleaners: string | null };
+type Cleaner = { id: string; full_name: string; hourly_rate_cents: number | null; on_roster: boolean };
 type PayPreview = {
   engineBasePayCents: number | null; overrideBasePayCents: number; needsSuperAdmin: boolean; workingCleaners: number;
+  expectedHours?: number | null; hoursBasis?: "clean" | "unit_estimate" | null;
   engineTotalCents?: number | null; overrideTotalCents?: number | null;
   customerPriceCents: number | null; customerPriceSource: string; estimatedCardFeeCents: number | null;
   contributionEngineCents: number | null; contributionOverrideCents: number | null; note: string;
@@ -32,6 +35,15 @@ const COMPONENTS = [
 ] as const;
 const money = (c: number | null | undefined) => (c == null ? "—" : `${c < 0 ? "−" : ""}$${(Math.abs(c) / 100).toFixed(2)}`);
 const toCents = (v: string) => (/^\d+(\.\d{1,2})?$/.test(v.trim()) ? Math.round(Number(v) * 100) : NaN);
+const STATUS: Record<string, string> = { unassigned: "unassigned", assigned: "assigned", "in-progress": "in progress" };
+const cleanLabel = (c: Clean) => [
+  c.starts_at
+    ? new Date(c.starts_at).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) + " ET"
+    : "No start time",
+  STATUS[c.status] ?? c.status,
+  c.cleaners,
+].filter(Boolean).join(" · ");
+const cleanerLabel = (c: Cleaner) => `${c.full_name}${c.hourly_rate_cents ? ` ($${(c.hourly_rate_cents / 100).toFixed(2)}/h)` : ""}`;
 const todayEastern = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
 
 async function call<T>(url: string, body?: unknown): Promise<T> {
@@ -72,6 +84,8 @@ export const PropertyOverridesPanel = ({ propertyId }: { propertyId: string }) =
   const [prices, setPrices] = useState<PriceRow[]>([]);
   const [current, setCurrent] = useState<PriceSummary | null>(null);
   const [pays, setPays] = useState<PayRow[]>([]);
+  const [cleans, setCleans] = useState<Clean[]>([]);
+  const [cleaners, setCleaners] = useState<Cleaner[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -81,25 +95,32 @@ export const PropertyOverridesPanel = ({ propertyId }: { propertyId: string }) =
   const [y, setY] = useState({ jobId: "", cleanerId: "", amount: "", reason: "" });
   const [yPreview, setYPreview] = useState<(PayPreview & { requestId: string; key: string }) | null>(null);
 
+  // Price and pay load independently (sequentially), so one failing list never hides the other.
   const load = useCallback(async () => {
+    const failed: string[] = [];
     try {
-      const price = await call<{ overrides: PriceRow[]; current: PriceSummary }>(`/api/admin/price-overrides?propertyId=${propertyId}`);
-      const pay = await call<{ overrides: PayRow[] }>(`/api/admin/pay-overrides?propertyId=${propertyId}`);
-      setPrices(price.overrides); setCurrent(price.current); setPays(pay.overrides);
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not load overrides"); }
+      const price = await call<{ overrides: PriceRow[]; current: PriceSummary; cleans?: Clean[] }>(`/api/admin/price-overrides?propertyId=${propertyId}`);
+      setPrices(price.overrides); setCurrent(price.current); setCleans(price.cleans ?? []);
+    } catch (e) { failed.push(`Price overrides: ${e instanceof Error ? e.message : "could not load"}`); }
+    try {
+      const pay = await call<{ overrides: PayRow[]; cleaners?: Cleaner[] }>(`/api/admin/pay-overrides?propertyId=${propertyId}`);
+      setPays(pay.overrides); setCleaners(pay.cleaners ?? []);
+    } catch (e) { failed.push(`Pay overrides: ${e instanceof Error ? e.message : "could not load"}`); }
+    if (failed.length) setError(failed.join(" "));
   }, [propertyId]);
   useEffect(() => { void load(); }, [load]);
 
   const priceBody = () => {
     const amountCents = toCents(p.amount);
     if (Number.isNaN(amountCents)) throw new Error("Enter a dollar amount like 120 or 120.50 (0 waives the charge).");
-    const jobId = p.jobId.trim() || null;
+    const jobId = p.jobId || null;
+    if (!jobId && p.component === "job_total") throw new Error("A whole-clean total is for one clean: choose the clean first.");
     return { propertyId, jobId, component: p.component, amountCents, effectiveFrom: jobId ? null : p.effectiveFrom };
   };
   const payBody = () => {
     const amountCents = toCents(y.amount);
     if (Number.isNaN(amountCents)) throw new Error("Enter a dollar amount like 60 or 60.50.");
-    return { propertyId, jobId: y.jobId.trim() || null, cleanerId: y.cleanerId.trim() || null, amountCents };
+    return { propertyId, jobId: y.jobId || null, cleanerId: y.cleanerId || null, amountCents };
   };
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setError(null); setMessage(null);
@@ -144,9 +165,15 @@ export const PropertyOverridesPanel = ({ propertyId }: { propertyId: string }) =
 
       <section className="space-y-2">
         <h4 className="font-medium">Customer price override</h4>
-        <p className="text-xs text-gray-500">Overrides replace the named item exactly; a base override removes the term discount. Leave the clean ID empty for the whole unit. $0 waives the charge. Cleaner pay is not changed.</p>
+        <p className="text-xs text-gray-500">Overrides replace the named item exactly; a base override removes the term discount. Choose &quot;Whole unit&quot; to change every clean from a date, or one clean to change only that clean. $0 waives the charge. Cleaner pay is not changed.</p>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <label className="text-sm">Clean ID (optional)<input className={input} value={p.jobId} onChange={(e) => setP({ ...p, jobId: e.target.value })} /></label>
+          <label className="text-sm sm:col-span-2">Applies to
+            <select className={input} value={p.jobId} onChange={(e) => { setP({ ...p, jobId: e.target.value }); setPPreview(null); }}>
+              <option value="">Whole unit (every clean from a date)</option>
+              {cleans.map((c) => <option key={c.id} value={c.id} disabled={!!c.price_locked}>{cleanLabel(c)}{c.price_locked ? " · price locked" : ""}</option>)}
+            </select>
+            {cleans.length === 0 && <span className="text-xs text-gray-500">No upcoming cleans on this unit.</span>}
+          </label>
           <label className="text-sm">Item<select className={input} value={p.component} onChange={(e) => setP({ ...p, component: e.target.value })}>
             {COMPONENTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
           <label className="text-sm">Amount ($)<input className={input} inputMode="decimal" value={p.amount} onChange={(e) => setP({ ...p, amount: e.target.value })} /></label>
@@ -172,16 +199,38 @@ export const PropertyOverridesPanel = ({ propertyId }: { propertyId: string }) =
 
       <section className="space-y-2 border-t pt-3">
         <h4 className="font-medium">Cleaner pay override</h4>
-        <p className="text-xs text-gray-500">Replaces base pay for working cleaners (bonuses still apply; lateness deducts from it). Frozen when a cleaner is assigned. A unit-wide override, or pay above the engine amount, needs a Super Admin. The customer price is not changed.</p>
+        <p className="text-xs text-gray-500">Replaces base pay for working cleaners (bonuses still apply; lateness deducts from it). Frozen when a cleaner is assigned, so it reaches cleans assigned after it is saved. A whole-unit override, or pay above the engine amount, needs a Super Admin. The customer price is not changed.</p>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          <label className="text-sm">Clean ID (optional)<input className={input} value={y.jobId} onChange={(e) => setY({ ...y, jobId: e.target.value })} /></label>
-          <label className="text-sm">Cleaner ID (optional)<input className={input} value={y.cleanerId} onChange={(e) => setY({ ...y, cleanerId: e.target.value })} /></label>
+          <label className="text-sm">Applies to
+            <select className={input} value={y.jobId} onChange={(e) => { setY({ ...y, jobId: e.target.value }); setYPreview(null); }}>
+              <option value="">Whole unit (every clean)</option>
+              {cleans.map((c) => <option key={c.id} value={c.id}>{cleanLabel(c)}</option>)}
+            </select>
+          </label>
+          <label className="text-sm">Cleaner
+            <select className={input} value={y.cleanerId} onChange={(e) => { setY({ ...y, cleanerId: e.target.value }); setYPreview(null); }}>
+              <option value="">Any cleaner</option>
+              {cleaners.some((c) => c.on_roster) && (
+                <optgroup label="This unit's cleaners">{cleaners.filter((c) => c.on_roster).map((c) => <option key={c.id} value={c.id}>{cleanerLabel(c)}</option>)}</optgroup>
+              )}
+              {cleaners.some((c) => !c.on_roster) && (
+                <optgroup label="Other cleaners">{cleaners.filter((c) => !c.on_roster).map((c) => <option key={c.id} value={c.id}>{cleanerLabel(c)}</option>)}</optgroup>
+              )}
+            </select>
+          </label>
           <label className="text-sm">Base pay ($)<input className={input} inputMode="decimal" value={y.amount} onChange={(e) => setY({ ...y, amount: e.target.value })} /></label>
         </div>
         <label className="block text-sm">Reason<textarea className={input} rows={2} value={y.reason} onChange={(e) => setY({ ...y, reason: e.target.value })} /></label>
         {yPreview && (
           <table className="w-full text-sm">
             <tbody>
+              {yPreview.hoursBasis === "unit_estimate" && (
+                <tr><td colSpan={2} className="pb-1 text-xs text-amber-800">
+                  Based on today&apos;s per-clean estimate for this unit (a standard clean, no hot-tub drain). A clean&apos;s
+                  own hours can differ; choose a clean above to see its exact figures.
+                </td></tr>
+              )}
+              <tr><td>Expected hours per cleaner</td><td className="text-right tabular-nums">{yPreview.expectedHours == null ? "—" : `${yPreview.expectedHours} h`}</td></tr>
               <tr><td>Engine base pay / cleaner (lowest rate it reaches)</td><td className="text-right tabular-nums">{money(yPreview.engineBasePayCents)}</td></tr>
               <tr><td>Override base pay / cleaner</td><td className="text-right tabular-nums">{money(yPreview.overrideBasePayCents)}</td></tr>
               <tr><td>Base pay, all working cleaners (engine → override)</td><td className="text-right tabular-nums">{money(yPreview.engineTotalCents ?? null)} → {money(yPreview.overrideTotalCents ?? null)}</td></tr>

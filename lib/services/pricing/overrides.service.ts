@@ -10,6 +10,11 @@ import { computeCleanerPay, DEFAULT_HOURLY_RATE_CENTS } from "@/lib/pricing/clea
 import { toEasternDateString } from "@/lib/time/eastern";
 import { addDays } from "@/lib/pricing/drain-cadence";
 import { estimatedStripeFeeCents } from "@/lib/pricing/card-fee";
+import { calculateJobStaffing } from "@/lib/pricing/staffing-logic";
+import { loadHotTubTimeAdditions } from "@/lib/pricing/hot-tub-time";
+
+/** Placeholder id for modelled teammates in a whole-unit pay preview (never a real cleaner). */
+const TEAMMATE = "teammate";
 import { sendPriceChangeNoticeEmail } from "@/lib/services/email.service";
 import { priceRental, priceRentalJob, priceRentalQuote, type PricedRental } from "./rental-price.service";
 
@@ -156,7 +161,35 @@ export async function listPriceOverrides(propertyId: string) {
     from price_overrides o left join jobs j on j.id = o.job_id
     where o.property_id = ${propertyId}::uuid order by o.created_at desc limit 200`));
   const current = await pricePair(propertyId, null, null, [], []);
-  return { overrides: rows, current: current.before };
+  return { overrides: rows, current: current.before, cleans: await upcomingCleans(propertyId) };
+}
+
+/**
+ * The unit's cleans an admin can still target, so the panel offers dates instead of
+ * asking for job ids. From the start of today (Eastern), not finished or canceled.
+ * Start times are ISO (UTC) so every browser parses them.
+ */
+async function upcomingCleans(propertyId: string) {
+  return list(await db.execute(sql`select j.id, j.status::text status,
+      to_char(j.check_in_time at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') starts_at,
+      public.job_price_is_locked(j.id) price_locked,
+      (select string_agg(c.full_name, ', ' order by c.full_name) from jobs_to_cleaners jc join cleaners c on c.id = jc.cleaner_id
+        where jc.job_id = j.id and jc.role::text in ('primary','laundry_lead')) cleaners
+    from jobs j
+    where j.property_id = ${propertyId}::uuid and j.service_type = 'vacation_rental_subscription'
+      and j.status::text in ('unassigned','assigned','in-progress')
+      and j.check_in_time >= (date_trunc('day', now() at time zone 'America/New_York') at time zone 'America/New_York')
+    order by j.check_in_time limit 100`));
+}
+
+/** Cleaners a pay override can name: this unit's roster first, then other active, assignable cleaners. */
+async function pickableCleaners(propertyId: string) {
+  return list(await db.execute(sql`select c.id, c.full_name, c.hourly_rate_cents,
+      exists(select 1 from property_cleaners pc where pc.property_id = ${propertyId}::uuid and pc.cleaner_id = c.id) on_roster
+    from cleaners c
+    where exists(select 1 from property_cleaners pc where pc.property_id = ${propertyId}::uuid and pc.cleaner_id = c.id)
+       or (c.account_status::text = 'active' and c.eligible_for_assignments)
+    order by on_roster desc, c.full_name limit 300`));
 }
 
 export async function previewPriceOverride(input: PriceOverrideInput) {
@@ -235,6 +268,7 @@ export async function previewPayOverride(input: PayOverrideInput) {
     if (Number(c.hourly_rate_cents) > 0) rateCents = Number(c.hourly_rate_cents);
   }
   let hours: number | null = null;
+  let hoursBasis: "clean" | "unit_estimate" | null = input.jobId ? "clean" : null;
   let priceCents: number | null;
   let priceSource: string;
   // Working cleaners already on the clean, at their frozen rates (the rate the
@@ -258,6 +292,17 @@ export async function previewPayOverride(input: PayOverrideInput) {
     const priced = await priceRentalQuote({ property: unit, months });
     priceCents = priced.resolved && !priced.refusal ? priced.resolved.amountCents : null;
     priceSource = "per-clean price today";
+    // Whole unit: no clean to read hours from, so model a standard clean (no drain) with the
+    // hours and team a new clean on this unit gets today (same calculation as job creation).
+    const staffing = calculateJobStaffing({ bedCount: unit.bedCount, bathCount: unit.bathCount, sqFt: unit.sqFt,
+      laundryType: unit.laundryType, hotTubServiceLevel: unit.hotTubServiceLevel,
+      hotTubTimeAdditions: await loadHotTubTimeAdditions(), hotTubDeepClean: false });
+    if (!staffing.requiresManualStaffing && staffing.teamSize) {
+      hours = staffing.expectedHoursPerCleaner;
+      hoursBasis = "unit_estimate";
+      // The chosen cleaner (or any cleaner) plus teammates; a teammate is never "the chosen cleaner".
+      workersOnJob = Array.from({ length: staffing.teamSize }, (_, i) => ({ cleanerId: i === 0 ? input.cleanerId : TEAMMATE, rateCents }));
+    }
   }
   if (!workersOnJob.length) workersOnJob = [{ cleanerId: input.cleanerId, rateCents }];
   const pay = (override: number | null, rate: number) =>
@@ -284,7 +329,7 @@ export async function previewPayOverride(input: PayOverrideInput) {
   return {
     engineBasePayCents: engineCents, overrideBasePayCents: overrideCents, aboveEngine: engineCents == null || overrideCents > engineCents,
     needsSuperAdmin: !input.jobId || engineCents == null || overrideCents > engineCents,
-    hourlyRateCents: rateCents, expectedHours: hours, workingCleaners: workersOnJob.length,
+    hourlyRateCents: rateCents, expectedHours: hours, hoursBasis, workingCleaners: workersOnJob.length,
     assignedRatesCents: workersOnJob.map((w) => w.rateCents), engineTotalCents: engineTotal, overrideTotalCents: overrideTotal,
     customerPriceCents: priceCents, customerPriceSource: priceSource, estimatedCardFeeCents: fee,
     contributionEngineCents: contribution(engineTotal), contributionOverrideCents: contribution(overrideTotal),
@@ -294,11 +339,12 @@ export async function previewPayOverride(input: PayOverrideInput) {
 
 export async function listPayOverrides(propertyId: string) {
   await unitFor(propertyId);
-  return list(await db.execute(sql`select o.id, o.scope, o.job_id, o.cleaner_id, c.name cleaner_name, o.amount_cents, o.reason,
+  const overrides = list(await db.execute(sql`select o.id, o.scope, o.job_id, o.cleaner_id, c.full_name cleaner_name, o.amount_cents, o.reason,
       o.engine_pay_cents, o.approved_by, o.approver_role, o.created_at, o.revoked_at, o.revoked_by, o.revoke_reason,
       to_char(j.check_in_time at time zone 'America/New_York', 'YYYY-MM-DD') clean_day
     from pay_overrides o left join jobs j on j.id = o.job_id left join cleaners c on c.id = o.cleaner_id
     where o.property_id = ${propertyId}::uuid order by o.created_at desc limit 200`));
+  return { overrides, cleaners: await pickableCleaners(propertyId) };
 }
 
 export async function createPayOverride(actor: AdminActor, input: PayOverrideInput, requestId: string) {
