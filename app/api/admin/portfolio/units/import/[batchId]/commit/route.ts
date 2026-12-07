@@ -5,7 +5,7 @@ import { commitImportChunk } from "@/lib/services/portfolio/csv-import.service";
 import { NO_STORE, portfolioErrorResponse } from "@/lib/services/portfolio/http";
 import { uuidSchema } from "@/lib/services/calendar/http";
 
-/** FR-A3.4: apply the next 25 rows of a previewed file. The same file must be sent again. */
+/** Apply the next 25 rows of a previewed file. The same file must be sent again. */
 const body = z.object({ csv: z.string().min(1).max(1_100_000) }).strict();
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ batchId: string }> }) {

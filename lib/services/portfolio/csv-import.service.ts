@@ -15,17 +15,17 @@ import { PortfolioError, priorRequest } from "./audit";
 import { createUnit, updateUnit, type UnitFacts, type UnitLabels } from "./units.service";
 
 /**
- * Phase 3B M5 CSV unit import (PRD §8.3 FR-A3.2-A3.6; client D01.2b, N-A4). Admin-only.
+ * CSV unit import (client D01.2b, N-A4). Admin-only.
  *
  * preview  → parse, validate, classify; store a `csv_import_batches` row (0083) with
  *            per-row outcomes and no credential columns. Nothing else is written.
  * feeds    → fetch each new calendar link through the shared checks (≤ 3 per request).
  * commit   → re-send the same file (SHA-256 must match); apply the next ≤ 25 rows,
- *            sequentially, through the M1 unit service. Each row has a request id derived
+ *            sequentially, through the unit service. Each row has a request id derived
  *            from the batch and row, so a retried chunk never applies a row twice.
  *
  * The file is never stored. Units are created in setup (needs details / ready), never
- * active, so no job or charge can follow from an import (FR-A3.4, FR-A3.6).
+ * active, so no job or charge can follow from an import.
  */
 const FEED_CHECK_TIMEOUT_MS = 8_000;
 
@@ -72,7 +72,7 @@ async function loadContext(customerId: string) {
     },
   }));
   // Every live unit (any customer) that already uses a calendar link: its active feed, or before
-  // activation its stored link (IC-15 duplicate rule, applied to imports as to manual attach).
+  // activation its stored link (the duplicate-link rule, applied to imports as to manual attach).
   const linked = await db.select({ id: properties.id, customerId: properties.customerId, address: properties.address,
     buildingLabel: properties.buildingLabel, unitLabel: properties.unitLabel, iCalUrl: properties.iCalUrl })
     .from(properties).where(and(ne(properties.setupStatus, "archived"), or(isNotNull(properties.iCalUrl),
@@ -90,7 +90,7 @@ function plan(parsed: ParsedRow[], ctx: Awaited<ReturnType<typeof loadContext>>)
   return classifyRows(parsed, ctx.existing, ctx.feedOwners);
 }
 
-/** FR-A3.3: preview. Writes only the batch record; no unit, feed or job. */
+/** Preview. Writes only the batch record; no unit, feed or job. */
 export async function previewImport(input: { customerId: string; csv: string; actor: string }) {
   const { sha, parsed } = readFile(input.csv);
   if (parsed.fileErrors.length) return { batchId: null, fileErrors: parsed.fileErrors };
@@ -115,7 +115,7 @@ async function loadBatch(batchId: string, sha: string) {
   return batch as CsvImportBatch & { result: BatchResult };
 }
 
-/** AC-25 / FR-A3.6: check new calendar links with the same fetch and limits as feed attach. */
+/** Check new calendar links with the same fetch and limits as feed attach. */
 export async function checkImportFeeds(input: { batchId: string; csv: string; rows: number[] }) {
   const { sha, parsed } = readFile(input.csv);
   const batch = await loadBatch(input.batchId, sha);
@@ -167,7 +167,7 @@ async function coordinatesFor(address: string, cache: BatchResult["geocodes"]) {
   return cache[key];
 }
 
-/** FR-A3.4: apply the next ≤ 25 rows. Call again until `done`. */
+/** Apply the next ≤ 25 rows. Call again until `done`. */
 export async function commitImportChunk(input: { batchId: string; csv: string; actor: string }) {
   const { sha, parsed } = readFile(input.csv);
   const batch = await loadBatch(input.batchId, sha);
@@ -246,7 +246,7 @@ async function statusOf(propertyId: string) {
   return p?.setupStatus ?? null;
 }
 
-/** FR-A3.5: results file (no credential columns, formula-safe cells). */
+/** Results file (no credential columns, formula-safe cells). */
 export async function importResultsCsv(batchId: string) {
   const [batch] = await db.select().from(csvImportBatches).where(eq(csvImportBatches.id, batchId));
   if (!batch) throw new PortfolioError("Import not found.", 404);

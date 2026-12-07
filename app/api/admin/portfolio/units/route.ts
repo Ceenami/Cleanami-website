@@ -5,7 +5,7 @@ import { createUnit } from "@/lib/services/portfolio/units.service";
 import { unitFactsSchema, unitLabelsSchema } from "@/lib/services/portfolio/schemas";
 import { NO_STORE, portfolioErrorResponse, requestIdSchema } from "@/lib/services/portfolio/http";
 
-/** FR-A2.6/A2.7: admin prepares a unit for a customer; missing facts → needs details. */
+/** Admin prepares a unit for a customer; missing facts → needs details. */
 const body = unitFactsSchema.merge(unitLabelsSchema).extend({
   customerId: z.string().uuid(),
   address: z.string().trim().min(5).max(300),

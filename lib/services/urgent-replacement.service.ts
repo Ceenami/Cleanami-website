@@ -733,7 +733,7 @@ export async function acceptUrgentJob(
       const now = new Date();
       urgentBonus = qualifiesForUrgentBonus(job.checkInTime, now);
 
-      // Same-building day (PRD §8.7 A7): store the planned windows the guards verify.
+      // Same-building day: store the planned windows the guards verify.
       await prepareSameBuildingAssignment(tx, { cleanerId, jobId, role: "primary", plannedBy: "urgent-replacement" });
       await tx.insert(jobsToCleaners).values({
         jobId,

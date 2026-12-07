@@ -1,7 +1,7 @@
 import { pgTable, uuid, text, timestamp, numeric, jsonb, index, boolean, primaryKey } from "drizzle-orm/pg-core";
 
 /**
- * 0076 (3B M1). Admin-owned building/location groups. Not customer-scoped: units of
+ * 0076. Admin-owned building/location groups. Not customer-scoped: units of
  * different owners in one building may share a group. Customers never read this
  * table (RLS on, no grants); they see `properties.building_label` only.
  */
@@ -39,7 +39,7 @@ export const adminAuditLog = pgTable("admin_audit_log", {
 // change it only through `lib/services/assignment/same-building-switch.ts`.
 
 /**
- * 0080 (3B M4). A cleaner's planned window per unit on a same-building day. Written only by
+ * 0080. A cleaner's planned window per unit on a same-building day. Written only by
  * `lib/services/assignment/same-building.ts`; the database verifies every window at commit
  * (guards + deferred `verify_cleaner_job_plan`). FK to `jobs_to_cleaners(job_id, cleaner_id)`
  * (deferrable, cascade) and the btree_gist EXCLUDE (no overlap, >= 10 min apart) live in the SQL.

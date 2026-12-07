@@ -6,11 +6,11 @@ import { inviteCustomerToPortalAfterPayment } from "@/lib/services/auth/customer
 import { lockRequest, PortfolioError, priorRequest, writeAdminAudit } from "./audit";
 
 /**
- * Phase 3B M1 accounts (PRD FR-A2.1-A2.3; N-A2, S23 §01).
+ * Accounts (N-A2, S23 §01).
  * draft  — created by an admin, no login, no jobs (DB guard), no charges;
  * invited — login link sent (portal access on), sees prepared units read-only;
  * active — first activation or first paid booking;
- * suspended — status value only in M1 (M1-Q1): no behaviour is attached yet.
+ * suspended — status value only: no behaviour is attached yet.
  */
 export type AccountStatus = (typeof customers.$inferSelect)["accountStatus"];
 
@@ -18,8 +18,8 @@ export function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
 }
 
-/** FR-A2.1. No payment, property or booking. Email collision never creates a
- * second row (M1-Q2): the existing account is returned for the admin to open. */
+/** No payment, property or booking. Email collision never creates a
+ * second row: the existing account is returned for the admin to open. */
 export async function createDraftCustomer(
   input: { name: string; email: string; phone?: string | null },
   actor: string,
@@ -49,7 +49,7 @@ export async function createDraftCustomer(
   });
 }
 
-/** FR-A2.2. draft → invited, or resend while invited. Status and audit commit
+/** Draft → invited, or resend while invited. Status and audit commit
  * first; the email is sent after, and `emailSent` tells the admin whether to resend. */
 export async function inviteCustomer(customerId: string, actor: string, requestId: string) {
   const outcome = await db.transaction(async (tx) => {
@@ -79,7 +79,7 @@ export async function inviteCustomer(customerId: string, actor: string, requestI
 }
 
 /**
- * FR-A2.3: draft/invited → active on the first activation or paid booking.
+ * Draft/invited → active on the first activation or paid booking.
  * Suspended and already-active accounts are left exactly as they are.
  * Call inside the activating transaction.
  */

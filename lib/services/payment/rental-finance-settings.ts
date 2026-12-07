@@ -1,7 +1,7 @@
 import "server-only";
 import { RentalFinanceError } from "./rental-finance-error";
 export const RENTAL_FINANCE_POLICY = "property_prepaid_separate_fee_v1";
-/** 0077 (3B M1, D01.3b): a later-added rental unit uses the account's saved card and
+/** 0077 (D01.3b): a later-added rental unit uses the account's saved card and
  * has no prepayment; its contract has `entitlement_id` NULL and never touches credit. */
 export const SAVED_CARD_POLICY = "saved_card_no_prepayment";
 export const rentalFinanceReady = () => process.env.RENTAL_FINANCE_SCHEMA_READY === "true";

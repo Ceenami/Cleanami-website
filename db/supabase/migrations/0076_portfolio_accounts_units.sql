@@ -1,23 +1,23 @@
 -- 0076: Portfolio accounts, location groups, units, readiness, archive, admin audit,
--- and the job-creation guard for unready units (Phase 3B M1; PRD v1.2 §7, §8.2).
+-- and the job-creation guard for unready units.
 --
 -- OWNER-APPLIED ONLY. Rehearse on TEST first (dry run, apply, verify, rollback,
 -- re-apply), then production. Never `drizzle-kit push`.
 -- Safe to run twice: every step is IF NOT EXISTS or checks the catalog first.
--- Rollback: db/supabase/rollbacks/0076_rollback.sql (refuses once 3B data exists).
+-- Rollback: db/supabase/rollbacks/0076_rollback.sql (refuses once data exists).
 --
 -- Behaviour for existing data is unchanged:
 --   * every existing customer gets account_status 'active' (column default);
 --   * every existing property gets setup_status 'active' (column default), so the
 --     new job guard never blocks a job that could be created before 0076;
 --   * portal_access_enabled is not touched.
--- New rows created by the 3B admin flows start as 'draft'.
+-- New rows created by the admin flows start as 'draft'.
 --
--- Client sources: D01.1b, D01.2b, D01.2c, N-A1..N-A5, N-Q04, N-Q09, S23 §01 (PRD App. A).
+-- Client sources: D01.1b, D01.2b, D01.2c, N-A1..N-A5, N-Q04, N-Q09, S23 §01.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
--- 1. Account status (FR-A2.1-A2.3). text + CHECK, the house style for new states.
+-- 1. Account status. text + CHECK, the house style for new states.
 -- Reason checks use coalesce(...): a CHECK that evaluates to NULL passes.
 ALTER TABLE public.customers
   ADD COLUMN IF NOT EXISTS account_status text NOT NULL DEFAULT 'active',
@@ -37,7 +37,7 @@ DO $$ BEGIN
   END IF;
 END $$;
 
--- 2. Location groups (FR-A2.5). Admin-owned, not customer-scoped: two owners' units
+-- 2. Location groups. Admin-owned, not customer-scoped: two owners' units
 -- in one building can share a group; customers never read this table.
 CREATE TABLE IF NOT EXISTS public.location_groups (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -59,7 +59,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS location_groups_live_address
 ALTER TABLE public.location_groups ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.location_groups FROM PUBLIC, anon, authenticated;
 
--- 3. Units are ordinary properties rows (B-D1). New fields are null for single houses.
+-- 3. Units are ordinary properties rows. New fields are null for single houses.
 ALTER TABLE public.properties
   ADD COLUMN IF NOT EXISTS location_group_id uuid REFERENCES public.location_groups(id) ON DELETE RESTRICT,
   ADD COLUMN IF NOT EXISTS building_label text,
@@ -70,7 +70,7 @@ ALTER TABLE public.properties
   ADD COLUMN IF NOT EXISTS archived_by text,
   ADD COLUMN IF NOT EXISTS archived_reason text;
 
--- Drafts may lack the facts pricing needs (AC-09); the CHECK below keeps every
+-- Drafts may lack the facts pricing needs; the CHECK below keeps every
 -- schedulable unit complete, so pricing/staffing never sees a null.
 ALTER TABLE public.properties ALTER COLUMN bed_count DROP NOT NULL;
 ALTER TABLE public.properties ALTER COLUMN bath_count DROP NOT NULL;
@@ -93,7 +93,7 @@ DO $$ BEGIN
   END IF;
 END $$;
 
--- Unique unit identity (AC-04): within a verified/admin group, within a customer's
+-- Unique unit identity: within a verified/admin group, within a customer's
 -- building label, and the customer's own external unit ID. Archived units free the label.
 CREATE UNIQUE INDEX IF NOT EXISTS properties_group_unit_label
   ON public.properties (location_group_id, lower(unit_label))
@@ -127,7 +127,7 @@ DROP TRIGGER IF EXISTS guard_property_setup_transition ON public.properties;
 CREATE TRIGGER guard_property_setup_transition BEFORE UPDATE OF setup_status ON public.properties
 FOR EACH ROW EXECUTE FUNCTION public.guard_property_setup_transition();
 
--- 4. Append-only admin audit (AF-09; PRD moved this from 0081 to 0076, v1.2).
+-- 4. Append-only admin audit.
 CREATE TABLE IF NOT EXISTS public.admin_audit_log (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   actor text NOT NULL CHECK (length(actor) > 0),

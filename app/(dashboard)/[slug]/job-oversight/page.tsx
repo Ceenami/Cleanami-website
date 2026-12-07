@@ -43,7 +43,7 @@ export default async function Page({
   }
 
   if (customerId) {
-    // 3B M5 (FR-A6.3/A6.4): the calendar is client-only and reads the customer-scoped API;
+    // The calendar is client-only and reads the customer-scoped API;
     // the list keeps its scoped prefetch. Nothing else enters this payload.
     const calendar = view === "calendar";
     const tab = (active: boolean) => `whitespace-nowrap px-4 py-3 text-sm font-medium ${active ? "border-b-2 border-teal-500 text-teal-700" : "text-gray-600 hover:text-gray-800"}`;
@@ -78,9 +78,9 @@ export default async function Page({
 
   return (
     <div className="space-y-6">
-      {/* 3B M2: client-only, admin-guarded API; nothing added to the SSR payload. */}
+      {/* Client-only, admin-guarded API; nothing added to the SSR payload. */}
       {isAdmin && <CalendarReviewPanel scope="admin" />}
-      {/* 3B M4: same-building switch; client-only, admin-guarded API. */}
+      {/* Same-building switch; client-only, admin-guarded API. */}
       {isAdmin && <SameBuildingPanel isSuperAdmin={userRole === "super_admin"} />}
       <PrefetchedInfinitePage
         queryKey={["job-oversight"]}

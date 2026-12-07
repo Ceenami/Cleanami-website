@@ -145,7 +145,7 @@ export async function reconcileStaleJobs(
       await db.insert(jobOperationAudit).values({ jobId: job.id, actor: "server", operation: "reconciliation_review", identity: "service-date-passed" }).onConflictDoNothing();
       continue;
     }
-    // 3B M2 FR-A5.3: a clean under calendar review is never closed automatically.
+    // A clean under calendar review is never closed automatically.
     if (rows(await db.execute(sql`select 1 from calendar_discrepancies where job_id=${job.id}::uuid and state in ('open','keep_requested','remove_requested')`)).length) continue;
     summary.processed += 1;
 

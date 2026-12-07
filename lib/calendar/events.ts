@@ -5,9 +5,9 @@ import { calendarDay, EXECUTION_ZONE, rentalCleanDay, rentalSchedule } from "@/l
 import { ruleFor, type BlockHandling, type FeedSource } from "./source-rules";
 
 /**
- * Phase 3B M2 (PRD §8.4.1-8.4.2). A feed event reduced to what scheduling needs:
+ * A feed event reduced to what scheduling needs:
  * identity, dates and classification. Guest text (SUMMARY/DESCRIPTION) is read once
- * to classify and then dropped; it is never stored (IC-32).
+ * to classify and then dropped; it is never stored.
  */
 export type Classification = "reservation" | "block" | "cancelled" | "unknown";
 export type CalEvent = {
@@ -34,7 +34,7 @@ export const eventKey = (uid: string, recurrenceId: string) => (recurrenceId ? `
 /**
  * jobs.calendar_event_uid for new calendar jobs: `${key}~${propertyId}_${anchorISO}`.
  * The column is globally unique (legacy dedupe), so the unit id keeps the same
- * reservation UID on two units' feeds as two jobs (IC-16). Older rows are
+ * reservation UID on two units' feeds as two jobs. Older rows are
  * `${uid}_${anchorISO}`. Identity is read with `rawKeyFromComposite` (mirrors 0078 SQL).
  */
 export const compositeUid = (key: string, anchor: Date, propertyId: string) => `${key}~${propertyId}_${anchor.toISOString()}`;
@@ -47,7 +47,7 @@ const text = (value: unknown): string =>
 export function classifyEvent(event: VEvent, source: FeedSource): Classification {
   if (isCancelledEvent(event)) return "cancelled";
   const rule = ruleFor(source);
-  // Booking.com, channel managers and unknown feeds: every event is a stay (B-D9).
+  // Booking.com, channel managers and unknown feeds: every event is a stay.
   if (!rule || (!rule.reservation.length && !rule.block.length)) return "reservation";
   const summary = text((event as { summary?: unknown }).summary).trim();
   if (rule.block.some((p) => p.test(summary))) return "block";
@@ -128,7 +128,7 @@ export const arrivalDay = (e: Pick<CalEvent, "start" | "datetype">) =>
 export type PlannedEvent = CalEvent & { next: CalEvent | undefined; cleanDay: string; nextArrivalDay: string | null };
 
 /**
- * FR 8.4.8: the next arrival comes from the full list of live events (reservations,
+ * The next arrival comes from the full list of live events (reservations,
  * blocks, unknown), so a clean before an owner stay still ends before it begins.
  * Cancelled events are not stays and never shorten a window.
  */

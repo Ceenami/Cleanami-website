@@ -132,7 +132,7 @@ async function snapshot(
     .select()
     .from(jobEvidenceDrafts)
     .where(inArray(jobEvidenceDrafts.jobId, ids));
-  // 3B M2: a job moved or re-matched by calendar sync keeps its frozen composite
+  // A job moved or re-matched by calendar sync keeps its frozen composite
   // UID; its current reservation identity is the link's raw key.
   const links = await database
     .select({ jobId: calendarJobLinks.jobId, rawKey: calendarJobLinks.rawKey })
@@ -172,7 +172,7 @@ async function snapshot(
 }
 
 /**
- * 3B M2: lets the planner find a booking that calendar sync moved or re-matched.
+ * Lets the planner find a booking that calendar sync moved or re-matched.
  * Its frozen composite UID no longer names the current event, so it is also looked
  * up by its link's reservation key. Unmoved bookings resolve exactly as before.
  */
@@ -340,7 +340,7 @@ export async function savePropertySchedule(input: {
             )
         : [];
       const proposed = new Map(plan.changes.map((c) => [c.jobId, c]));
-      // Same-building days (M4, FR-A7.6) are checked by re-planning below, not by this overlap test.
+      // Same-building days are checked by re-planning below, not by this overlap test.
       const changeTimes = plan.changes.flatMap((c) => [Date.parse(c.start), Date.parse(c.deadline)]).filter(Number.isFinite);
       const planned = changeTimes.length
         ? await plannedPairs(tx, cleanerIds, {
@@ -383,7 +383,7 @@ export async function savePropertySchedule(input: {
         .set(patch)
         .where(eq(properties.id, property.id));
       for (const change of plan.changes) {
-        // FR-A7.6: re-plan a same-building day with the new times; if it no longer fits, release
+        // Re-plan a same-building day with the new times; if it no longer fits, release
         // only this job (N-C4) and let the engine re-offer it. Other days are untouched.
         const sameBuilding = await revalidateSameBuildingJob(tx, {
           jobId: change.jobId,

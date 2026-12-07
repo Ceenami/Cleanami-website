@@ -6,7 +6,7 @@ import { NO_STORE, portfolioErrorResponse, requestIdSchema } from "@/lib/service
 
 type Context = { params: Promise<{ id: string }> };
 
-/** FR-A2.2: draft → invited, or resend while invited. One email per request ID. */
+/** Draft → invited, or resend while invited. One email per request ID. */
 export async function POST(request: NextRequest, { params }: Context) {
   const auth = await getAdminAuth(request);
   if (!auth.isAdmin || !auth.actorId) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });

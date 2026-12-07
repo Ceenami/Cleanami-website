@@ -1,5 +1,5 @@
 /**
- * Phase 3B M5 portfolio calendar status groups (PRD FR-A6.3; client N-B6 "unit/date/status
+ * Portfolio calendar status groups (client N-B6 "unit/date/status
  * filters"). Shared by the customer and admin calendars and their APIs. Pure.
  */
 export const CALENDAR_STATUS_GROUPS = {
@@ -20,7 +20,7 @@ export function calendarStatusGroup(status: string | null | undefined): Calendar
   return "scheduled";
 }
 
-/** FR-A6.1: at most 62 Eastern days per request. */
+/** At most 62 Eastern days per request. */
 export const CALENDAR_MAX_DAYS = 62;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** Validates an inclusive Eastern day range; returns the day count or an error message. */

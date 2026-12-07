@@ -19,7 +19,7 @@ import { sendPriceChangeNoticeEmail } from "@/lib/services/email.service";
 import { priceRental, priceRentalJob, priceRentalQuote, type PricedRental } from "./rental-price.service";
 
 /**
- * 3B M3 FR-A9.2/A9.5/A9.6/A9.7 admin overrides. The SQL guards in 0081 are the
+ * Admin overrides. The SQL guards in 0081 are the
  * authority (rental-only, "price is locked", promo vs whole-job total, legacy
  * coexistence, cutover gate, Super Admin above engine pay, append-only history and
  * the audit row). This service previews with the shared price source, then inserts
@@ -257,7 +257,7 @@ export type PayOverrideInput = {
 };
 
 
-/** FR-A9.6 preview: engine pay vs override (per working cleaner), customer price,
+/** Preview: engine pay vs override (per working cleaner), customer price,
  * estimated card fee and contribution, from the same functions that pay and charge. */
 export async function previewPayOverride(input: PayOverrideInput) {
   const { unit, months } = await unitFor(input.propertyId);
@@ -373,7 +373,7 @@ export async function createPayOverride(actor: AdminActor, input: PayOverrideInp
 
 // ------------------------------------------------------ existing-override cutover
 
-/** FR-A9.5 review: every rental unit still on the old all-in custom price. Read-only. */
+/** Review: every rental unit still on the old all-in custom price. Read-only. */
 export async function cutoverReview() {
   const units = list(await db.execute(sql`select p.id, p.address, p.unit_label, p.price_override_cents,
       (select count(*) from price_overrides o where o.property_id = p.id and o.source = 'cutover' and o.revoked_at is null) accepted

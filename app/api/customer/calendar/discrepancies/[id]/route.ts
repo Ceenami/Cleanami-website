@@ -16,7 +16,7 @@ export async function GET(_request: NextRequest, { params }: Context) {
   catch (error) { return calendarErrorResponse(error, "GET /api/customer/calendar/discrepancies/[id]"); }
 }
 
-/** FR-A5.5: Keep (resolves now, no money effect) or ask CleanNami to Remove. */
+/** Keep (resolves now, no money effect) or ask CleanNami to Remove. */
 export async function POST(request: NextRequest, { params }: Context) {
   const auth = await getCustomerAuth();
   if (!auth.customerId) return NextResponse.json({ error: auth.error ?? "Unauthorized" }, { status: customerAuthErrorStatus(auth.error), headers: NO_STORE });

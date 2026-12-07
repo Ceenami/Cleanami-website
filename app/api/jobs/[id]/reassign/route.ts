@@ -281,7 +281,7 @@ export async function POST(
           );
       }
 
-      // Same-building day (PRD §8.7 A7): store the planned windows the guards verify.
+      // Same-building day: store the planned windows the guards verify.
       await prepareSameBuildingAssignment(tx, { cleanerId, jobId: id, role, plannedBy: "admin-reassign" });
       // The cleaner may already be on the job in another role, and (job, cleaner)
       // is the primary key — move them rather than failing the insert.

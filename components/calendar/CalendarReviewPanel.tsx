@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 /**
- * Phase 3B M2 Calendar Discrepancy panel (FR-A5.4, FR-A5.5; N-B4, D01.5b). One panel
+ * Calendar Discrepancy panel (N-B4, D01.5b). One panel
  * for both audiences (scope control: "discrepancy UI is one panel"). Client-only:
  * it reads session-scoped APIs, so nothing reaches the shared [slug] SSR payload.
  */

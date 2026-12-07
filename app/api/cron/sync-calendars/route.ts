@@ -8,8 +8,8 @@ export async function GET(request: Request) {
   const unauthorized = assertCronAuth(request);
   if (unauthorized) return unauthorized;
 
-  // 3B M2: one reconcile pass per unit (PRD §8.4). The old detector, which
-  // archived and deleted jobs whose composite UID was missing (T-08), is gone.
+  // One reconcile pass per unit. The old detector, which
+  // archived and deleted jobs whose composite UID was missing, is gone.
   console.log("Starting automated calendar sync for all active subscriptions");
 
   try {
@@ -113,8 +113,8 @@ export async function GET(request: Request) {
 
     console.log("Sync completed:", results);
 
-    // FR-A5.3/A5.4: notices for reviews not yet announced (incl. the 0079 backfill)
-    // and the T-72/T-24 admin alerts (M2-Q6). Best-effort; never blocks the run.
+    // Notices for reviews not yet announced (incl. the 0079 backfill)
+    // and the T-72/T-24 admin alerts. Best-effort; never blocks the run.
     try {
       const { alertUpcomingDiscrepancies, notifyPendingDiscrepancies } = await import(
         "@/lib/services/calendar/discrepancy.service"
@@ -126,7 +126,7 @@ export async function GET(request: Request) {
       console.error("Calendar review notices error:", reviewError);
     }
 
-    // 3B M3 FR-A10.4: overdue hot-tub drains (one admin alert per transition).
+    // Overdue hot-tub drains (one admin alert per transition).
     try {
       const { checkOverdueDrains } = await import("@/lib/services/pricing/drain-overdue.service");
       const drains = await checkOverdueDrains();

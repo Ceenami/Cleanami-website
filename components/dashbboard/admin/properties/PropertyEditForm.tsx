@@ -26,7 +26,7 @@ interface Props {
 }
 
 export const PropertyEditForm = ({ property }: Props) => {
-  // 3B M2: a live unit's calendar is replaced through CalendarFeedPanel (preview + reconcile).
+  // A live unit's calendar is replaced through CalendarFeedPanel (preview + reconcile).
   const calendarLocked = property.setupStatus === "active" && !!property.iCalUrl;
   const refreshSchedule = usePropertyScheduleRefresh();
   const [saving, setSaving] = useState(false);

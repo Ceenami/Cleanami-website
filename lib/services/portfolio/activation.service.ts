@@ -18,16 +18,16 @@ import { PortfolioError, priorRequest, writeAdminAudit } from "./audit";
 import { loadPriceOverrides } from "@/lib/services/pricing/rental-price.service";
 
 /**
- * Phase 3B M1 activation (PRD FR-A2.9/FR-A2.10; D01.3a-c, N-A2, N-A5, S23 §01).
+ * Activation (D01.3a-c, N-A2, N-A5, S23 §01).
  *
- * First rental unit of an account: the existing 3A checkout, with the form built
+ * First rental unit of an account: the existing rental checkout, with the form built
  * from the stored unit (never from the client), so price, scope, consent,
  * frozen-attempt recovery and payment verification are the public path's own.
  *
  * Later units: no charge. Saved-card contract (0077) whose explicit term lives in
  * `reactivation_terms` — the existing no-payment term record that the term reader,
  * the 30-day minimum reader, the expiry worker and the DB trigger already honour.
- * Start = activation day; first clean by the M0a gate (owner 2 Dec, Q-C7).
+ * Start = activation day; first clean by the first-clean gate.
  */
 type Kind = "first" | "later";
 
@@ -56,7 +56,7 @@ async function account(customerId: string) {
 }
 
 /** Which activation applies. Legacy accounts (a paid rental before prepaid
- * credit, no entitlement) go to admin review: see M1-Q8. */
+ * credit, no entitlement) go to admin review. */
 export async function activationKind(customerId: string): Promise<Kind> {
   const [funded] = rows<{ id: string }>(await db.execute(sql`select id from prepaid_entitlements where customer_id=${customerId}::uuid limit 1`));
   if (funded) return "later";
@@ -82,13 +82,13 @@ async function unitActivationForm(customerId: string, propertyId: string, subscr
   };
 }
 
-/** FR-A2.9 step 1: frozen checkout for the unit (client then records consent via
+/** Frozen checkout for the unit (client then records consent via
  * /api/payment/accept-rental-terms and confirms with Stripe Elements). */
 export async function startFirstActivation(customerId: string, propertyId: string, subscriptionMonths: number) {
   if (await activationKind(customerId) !== "first") throw new PortfolioError("Your account is already funded; activate this unit without a payment.", 409);
   if (!newRentalFinancePolicy()) throw new PortfolioError("Unit activation is not available yet. Contact CleanNami.", 503);
   const form = await unitActivationForm(customerId, propertyId, subscriptionMonths);
-  // 3B M3 (M3-Q9): the first-clean checkout prices the public engine. A unit with
+  // The first-clean checkout prices the public engine. A unit with
   // an agreed price is activated by the office so the customer is never shown one
   // number and charged another. Accepted checkouts keep their terms (completion).
   if ((await loadPriceOverrides(propertyId, null)).length)
@@ -98,7 +98,7 @@ export async function startFirstActivation(customerId: string, propertyId: strin
   return result;
 }
 
-/** FR-A2.9 step 2: the public completion, bound to this existing unit. */
+/** The public completion, bound to this existing unit. */
 export async function completeFirstActivation(customerId: string, propertyId: string, subscriptionMonths: number, paymentIntentId: string) {
   const form = await unitActivationForm(customerId, propertyId, subscriptionMonths);
   const result = await completeOnboardingForPayment(form, paymentIntentId, { existingPropertyId: propertyId });
@@ -107,7 +107,7 @@ export async function completeFirstActivation(customerId: string, propertyId: st
 }
 
 /**
- * FR-A2.10. One consent for the listed units (M1-Q6), no PaymentIntent, each unit
+ * One consent for the listed units, no PaymentIntent, each unit
  * with its own term. All units commit together or none do.
  */
 export async function activateLaterUnits(

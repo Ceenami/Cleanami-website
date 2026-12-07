@@ -1,5 +1,5 @@
 /**
- * Phase 3B M2, PRD §8.4.7 (N-B5, D01.4c): when a fetched feed looks broken, the run
+ * Feed health (N-B5, D01.4c): when a fetched feed looks broken, the run
  * is a Sync Error and nothing is cancelled. Fetch/parse failures never reach here
  * (`fetchCalendarEvents` returns `ok: false`).
  */

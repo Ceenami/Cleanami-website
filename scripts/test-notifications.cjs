@@ -190,7 +190,7 @@ async function run() {
     assert.equal((await patch()).status, 200); assert.equal((await row(foreign.id)).isRead, false);
   });
   await clearInbox();
-  await test("opening the bell marks only the IDs present at open (SB-01, SB-02, SB-03)", async () => {
+  await test("opening the bell marks only the IDs present at open", async () => {
     const seen1 = await notification(admin.id), seen2 = await notification(admin.id), foreign = await notification(superAdmin.id);
     const later = await notification(admin.id);
     assert.equal((await patch({ ids: [seen1.id, seen2.id, foreign.id] })).status, 200);
@@ -221,7 +221,7 @@ async function run() {
       "server-only": {}, "@/db": { db }, "@/db/schemas": schema, "drizzle-orm": require("drizzle-orm"),
       "@/lib/queries/admin-notifications": { notifyAdmins },
       "@/lib/services/assignment/team-roles": {},
-      // 3B M4: dispatch switch off (default) plans nothing.
+      // Dispatch switch off (default) plans nothing.
       "@/lib/services/assignment/same-building": { prepareSameBuildingAssignment: async () => ({ kind: "not_needed" }) },
       "@/lib/services/notifications/notify": { notifyCleaner },
       "@/lib/services/assignment/eligibility": {},
@@ -340,7 +340,7 @@ async function run() {
     global.fetch = async (...args) => { calls.push(args); return { ok: true, json: async () => ({ notifications: [], unreadCount: 0 }) }; };
     await mutation.mutationFn(); mutation.onSuccess(); assert.deepEqual(invalidated.queryKey, ["notifications", "admin"]); assert.equal(calls.at(-1)[1].method, "PATCH");
     await mutation.mutationFn(j.id); assert.equal(calls.at(-1)[0], `/api/notifications/${j.id}/mark-read`); assert.equal(calls.at(-1)[1].method, "POST");
-    // SB-07: the badge clears optimistically for the IDs seen at open and rolls back if the write fails.
+    // The badge clears optimistically for the IDs seen at open and rolls back if the write fails.
     cache = { notifications: [{ id: "a", isRead: false }, { id: "b", isRead: false }, { id: "c", isRead: true }], unreadCount: 5 };
     const before = cache, context = await seen.onMutate(["a", "c"]);
     assert.equal(cache.unreadCount, 4); assert.equal(cache.notifications.find(n => n.id === "a").isRead, true); assert.equal(cache.notifications.find(n => n.id === "b").isRead, false);

@@ -8,7 +8,7 @@ import { toEasternDateString } from "@/lib/time/eastern";
 import { CALENDAR_STATUS_GROUPS, calendarStatusGroup, nextDay, type CalendarStatusGroup } from "@/lib/jobs/calendar-status";
 
 /**
- * Phase 3B M5 customer portfolio calendar (PRD §8.6 FR-A6.1, FR-A6.3; client D01.4a, N-B6).
+ * Customer portfolio calendar (client D01.4a, N-B6).
  * Every read is scoped by `customerId`, which the route takes only from the session
  * (getCustomerAuth). A unit or building of another customer simply matches nothing.
  * Customer-safe fields only: no pay, prices, access details, cleaner identities or
@@ -60,7 +60,7 @@ export async function customerPortfolioCalendar(f: PortfolioCalendarFilters) {
     };
   });
 
-  // Owner blocks are shown only where they create no clean (identified source, not multi-platform; B-D9).
+  // Owner blocks are shown only where they create no clean (identified source, not multi-platform).
   // One statement: each active feed with its block events in range.
   const feedRows = await db.select({ id: calendarFeeds.id, propertyId: calendarFeeds.propertyId, blockHandling: calendarFeeds.blockHandling,
     consecutiveFailures: calendarFeeds.consecutiveFailures, failingSince: calendarFeeds.failingSince,

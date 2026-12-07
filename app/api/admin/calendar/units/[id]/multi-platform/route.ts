@@ -6,7 +6,7 @@ import { NO_STORE, calendarErrorResponse, uuidSchema } from "@/lib/services/cale
 
 type Context = { params: Promise<{ id: string }> };
 
-/** B-D9 / M2-Q1: a listing on two platforms creates a clean for every event. Audited. */
+/** A listing on two platforms creates a clean for every event. Audited. */
 export async function POST(request: NextRequest, { params }: Context) {
   const auth = await getAdminAuth(request);
   if (!auth.isAdmin || !auth.actorId) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });

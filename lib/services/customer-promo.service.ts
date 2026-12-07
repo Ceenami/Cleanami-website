@@ -126,7 +126,7 @@ export async function applyPromoCodeToJob(
   // cron will use when it actually charges this clean.
   let previewAmountCents: number;
   try {
-    // 3B M3: the same price source the cron freezes from (INV-01).
+    // The same price source the cron freezes from.
     const priced = await priceRentalJob({ property: requireServiceableProperty(job.property), months: job.subscriptionMonths,
       snapshot: job.addonsSnapshot, jobId: job.jobId, cleanStart: job.checkInTime, hasPromo: true });
     if (priced.refusal) throw new PromoActionError(priced.refusal);

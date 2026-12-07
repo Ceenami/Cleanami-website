@@ -1,7 +1,7 @@
 import type { PlannedEvent } from "./events";
 
 /**
- * Phase 3B M2, FR-A5.2 (N-B3): match each old future job to the replacement feed.
+ * Replacement matching (N-B3): match each old future job to the replacement feed.
  * 1. same reservation key (same platform);
  * 2. exactly one new event with the same clean (checkout) day AND next-arrival day;
  * 3. one candidate within ±1 day, or several → ambiguous;

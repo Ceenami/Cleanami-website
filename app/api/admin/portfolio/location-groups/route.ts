@@ -7,7 +7,7 @@ import { getAdminAuth } from "@/lib/admin-auth";
 import { createLocationGroup } from "@/lib/services/portfolio/units.service";
 import { NO_STORE, portfolioErrorResponse, requestIdSchema } from "@/lib/services/portfolio/http";
 
-/** FR-A2.5: admin-owned location groups. Never exposed to customers. */
+/** Admin-owned location groups. Never exposed to customers. */
 export async function GET(request: NextRequest) {
   const auth = await getAdminAuth(request);
   if (!auth.isAdmin) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });

@@ -25,7 +25,7 @@ import type { CancelJobResult } from "../customer-cancellation.service";
 export async function cancelExecutionJob(
   jobId: string,
   source: "customer" | "admin",
-  /** 3B M2: calendar removal names itself as the actor and tells the customer why. */
+  /** Calendar removal names itself as the actor and tells the customer why. */
   options?: { actor?: string; notice?: string },
 ): Promise<CancelJobResult> {
   const financial = await cancelFinancialJob(jobId, source, options?.actor ?? `${source}-issued-cancellation`, options?.notice);
@@ -215,7 +215,7 @@ export async function cancelExecutionJob(
           role: a.role, laundryLoads: job.addonsSnapshot?.laundryLoads, urgentBonus: a.urgentBonus,
           payOverrideCents: a.frozenPayOverrideCents ?? null,
         }) : null;
-        // 3B M3 (OA-3): a frozen pay override replaces the base of this rule too.
+        // A frozen pay override replaces the base of this rule too.
         const cancelBase = a.frozenPayOverrideCents != null
           ? a.frozenPayOverrideCents / 100
           : Number(job.expectedHours || "0") * CLEANER_HOURLY_RATE;

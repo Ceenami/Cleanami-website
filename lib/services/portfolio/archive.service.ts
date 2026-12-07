@@ -8,7 +8,7 @@ import { rows } from "@/lib/services/payment/rental-credit";
 import { PortfolioError, writeAdminAudit } from "./audit";
 
 /**
- * FR-A2.13 archive (N-Q09 "Stop future imports/assignment on the archived unit,
+ * Archive (N-Q09 "Stop future imports/assignment on the archived unit,
  * resolve pending jobs through the existing cancellation policy, and retain all
  * history … flag [unused credit] for admin disposition … Never auto-forfeit or
  * auto-transfer it."; N-A5 "future-job review").
@@ -44,7 +44,7 @@ async function classifyFutureJobs(propertyId: string) {
   return out;
 }
 
-/** AC-18: what archiving would do, before the admin confirms. Read-only. */
+/** What archiving would do, before the admin confirms. Read-only. */
 export async function archivePreview(propertyId: string) {
   const [unit] = await db.select({ setupStatus: properties.setupStatus }).from(properties).where(eq(properties.id, propertyId));
   if (!unit) throw new PortfolioError("Unit not found.", 404);

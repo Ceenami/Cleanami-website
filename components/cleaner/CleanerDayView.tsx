@@ -6,7 +6,7 @@ import { Loader } from "lucide-react";
 import type { CleanerDayView as Day } from "@/lib/queries/cleaner-day";
 import { CleanerPageMessage } from "@/components/cleaner/CleanerPageMessage";
 
-/** PRD FR-A8.1 day view: one Eastern day, grouped by building, in planned order. */
+/** Day view: one Eastern day, grouped by building, in planned order. */
 const time = (iso: string | null) =>
   iso ? new Date(iso).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }) : "—";
 const money = (n: number) => `$${n.toFixed(2)}`;

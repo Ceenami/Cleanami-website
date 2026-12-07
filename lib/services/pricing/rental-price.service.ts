@@ -17,13 +17,13 @@ import { toEasternDateString } from "@/lib/time/eastern";
 import type { PriceDetails, SignupFormData } from "@/lib/validations/bookng-modal";
 
 /**
- * 3B M3 FR-A9.1: the single rental price source. Quote, admin/customer preview,
- * recurring freeze (pre-authorize and 3A finance quote), late-cancel freeze, promo
+ * The single rental price source. Quote, admin/customer preview,
+ * recurring freeze (pre-authorize and the rental finance quote), late-cancel freeze, promo
  * preview and extra cleans all call `priceRental`, so the amount shown, the frozen
- * receipt and the Stripe amount come from one calculation (INV-01).
+ * receipt and the Stripe amount come from one calculation.
  *
  * Engine and legacy modes return today's exact `calculatePrice` output and the v1
- * receipt from today's `buildRentalCharge` (INV-10, INV-12). Override mode returns
+ * receipt from today's `buildRentalCharge`. Override mode returns
  * integer-cent lines and a v2 receipt.
  */
 type Writer = Pick<typeof db, "execute">;
@@ -49,7 +49,7 @@ export async function loadPriceOverrides(propertyId: string, jobId: string | nul
     from price_overrides where property_id = ${propertyId}::uuid and revoked_at is null
       and (scope = 'property' or job_id = ${jobId}::uuid)`).catch((error) => {
     // Before 0081 is applied the table is absent: no overrides exist (code assumes the
-    // schema per DEC-026, but a missing table must never read as "free").
+    // schema, but a missing table must never read as "free").
     if (String((error as { cause?: { code?: string } })?.cause?.code ?? (error as { code?: string }).code) === "42P01") return [];
     throw error;
   });
@@ -88,7 +88,7 @@ export async function priceRental(req: PriceRentalRequest, writer: Writer = db):
   const cleanDay = toEasternDateString(req.cleanStart ?? new Date());
   const home = { bedrooms: req.input.bedrooms, bathrooms: req.input.bathrooms, sqft: req.input.sqft };
   // Today's refusal, in today's order (refusal before the drain check), for the
-  // engine and legacy modes (INV-10: same outcome and same office note).
+  // engine and legacy modes (same outcome and same office note).
   const todayRefusal = rentalQuoteRefusal(legacy ?? engine, home);
   let resolved: ResolvedPrice | null = null;
   let refusal: string | null = null;
@@ -117,7 +117,7 @@ export async function priceRental(req: PriceRentalRequest, writer: Writer = db):
       const charge = resolved.mode === "overrides"
         ? buildRentalChargeV2(resolved, skippedPayment)
         : buildRentalCharge(resolved.mode === "legacy" ? legacy! : engine, snapshot, skippedPayment);
-      // INV-01: the receipt (and so the Stripe amount) must equal what previews show.
+      // The receipt (and so the Stripe amount) must equal what previews show.
       // Engine/legacy receipts are today's v1 builder, so check them against the resolver.
       if (charge.amountCents !== resolved.amountCents || charge.drainCents !== resolved.drainCents)
         throw new RentalPricingError("The price preview and the billing calculation disagree. Office review is required before billing.");
@@ -134,7 +134,7 @@ export async function priceRentalJob(args: {
   jobId: string;
   cleanStart: Date | null;
   hasPromo: boolean;
-  /** 3A finance quotes price the issued laundry/pet add-ons, not today's edits. */
+  /** Rental finance quotes price the issued laundry/pet add-ons, not today's edits. */
   issuedAddons?: boolean;
 }, writer: Writer = db) {
   const input: PricingInput = rentalJobPricingInput(args.property, args.months, args.snapshot);

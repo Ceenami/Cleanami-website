@@ -1,7 +1,7 @@
 import { SOURCE_RULES, type FeedSource } from "./source-rules";
 
 /**
- * Comparison form of a calendar URL (IC-15 duplicate check). Mirrors the 0078
+ * Comparison form of a calendar URL (duplicate-feed check). Mirrors the 0078
  * backfill SQL exactly: trim, drop the fragment, lowercase, drop the scheme
  * (http/https/webcal), drop trailing slashes. The stored `url` keeps the original.
  */
@@ -30,7 +30,7 @@ export function detectFeedSource(url: string, uids: readonly string[] = []): Fee
  * The server fetches calendar URLs, so only public https hosts are accepted: no IP
  * literals, localhost or single-label/internal names (SSRF), no credentials in the
  * URL. `webcal://` is read as https. Returns the URL to fetch, or null.
- * Shared by feed attach/replace and the CSV unit import (FR-A3.6).
+ * Shared by feed attach/replace and the CSV unit import.
  */
 export function publicCalendarUrl(url: string): string | null {
   const value = url.trim().replace(/^webcal:\/\//i, "https://");

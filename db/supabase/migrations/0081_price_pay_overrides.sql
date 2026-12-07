@@ -1,4 +1,4 @@
--- 0081: Price and cleaner-pay overrides (Phase 3B M3; PRD v1.2 §7, §8.9).
+-- 0081: Price and cleaner-pay overrides.
 --
 -- OWNER-APPLIED ONLY, after 0076–0079. Rehearse on TEST first. Never `drizzle-kit push`.
 -- Safe to run twice (IF NOT EXISTS / CREATE OR REPLACE on functions this file owns).
@@ -10,7 +10,7 @@
 -- bodies. The only existing object it changes is the receipt shape CHECK, widened from
 -- v1 to v1│v2 with the v2 reconciliation rule inside the CHECK.
 --
--- Money rules enforced here (PRD FR-A9.2–A9.7, B-D15, owner answers 2 Dec):
+-- Money rules enforced here:
 --   * receipt v2: whole cents, lines sum to the amount, only the term discount is
 --     negative, $0 = waived with no charge, a job_total line stands alone, no promo with
 --     job_total;
@@ -18,12 +18,12 @@
 --   * promo and job_total never combine (both orders);
 --   * no unit override while a legacy price_override_cents applies, except a cutover
 --     base row, which needs a Super Admin, the client's written confirmation reference
---     (Q-C2) and an effective date at least 7 days out (O-2);
+--     and an effective date at least 7 days out;
 --   * pay overrides: $1–$1,000, separate table from price, Super Admin above engine pay
---     (O-3; unit-scope always), re-checked and frozen at assignment;
+--     (unit-scope always), re-checked and frozen at assignment;
 --   * every create/revoke writes admin_audit_log (append-only, 0076).
 --
--- Client sources: N-Q08, N-D2, N-D4, N-T6, S23 §04, S23 T09/T18, D01.7b (PRD App. A).
+-- Client sources: N-Q08, N-D2, N-D4, N-T6, S23 §04, S23 T09/T18, D01.7b.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
@@ -32,7 +32,7 @@ DO $$ BEGIN
   IF to_regclass('public.calendar_discrepancies') IS NULL THEN RAISE EXCEPTION 'Apply 0079 before 0081'; END IF;
 END $$;
 
--- 1. Receipt v2 reconciliation (FR-A9.3). IMMUTABLE so it can sit inside the CHECK.
+-- 1. Receipt v2 reconciliation. IMMUTABLE so it can sit inside the CHECK.
 CREATE OR REPLACE FUNCTION public.rental_charge_v2_reconciles(c jsonb) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog AS $$
 DECLARE
@@ -76,7 +76,7 @@ ALTER TABLE public.jobs ADD CONSTRAINT jobs_rental_charge_shape CHECK (rental_ch
     OR (rental_charge->>'version' = 'rental-charge-v2' AND public.rental_charge_v2_reconciles(rental_charge))))) NOT VALID;
 ALTER TABLE public.jobs VALIDATE CONSTRAINT jobs_rental_charge_shape;
 
--- rental_job_finances.quote (3A contracts) had no shape CHECK; it gets the same rule.
+-- rental_job_finances.quote (rental finance contracts) had no shape CHECK; it gets the same rule.
 -- Existing quotes are v1 (TEST: 15, production: 0), so VALIDATE passes.
 ALTER TABLE public.rental_job_finances DROP CONSTRAINT IF EXISTS rental_job_finances_quote_shape;
 ALTER TABLE public.rental_job_finances ADD CONSTRAINT rental_job_finances_quote_shape CHECK (
@@ -96,7 +96,7 @@ DO $$ BEGIN
   END IF;
 END $$;
 
--- 3. Price overrides (B-D7, FR-A9.1–A9.5).
+-- 3. Price overrides.
 CREATE TABLE IF NOT EXISTS public.price_overrides (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   scope text NOT NULL CHECK (scope IN ('property', 'job')),
@@ -134,8 +134,8 @@ CREATE INDEX IF NOT EXISTS price_overrides_property ON public.price_overrides (p
 ALTER TABLE public.price_overrides ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.price_overrides FROM PUBLIC, anon, authenticated;
 
--- A job's price is frozen once a receipt, a 3A finance quote or any payment identity exists,
--- or once it left the unassigned/assigned states (FR-A9.2 "price is locked").
+-- A job's price is frozen once a receipt, a rental finance quote or any payment identity exists,
+-- or once it left the unassigned/assigned states ("price is locked").
 CREATE OR REPLACE FUNCTION public.job_price_is_locked(target uuid) RETURNS boolean
 LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $$
   SELECT j.rental_charge IS NOT NULL OR j.payment_intent_id IS NOT NULL OR j.payment_status IS NOT NULL
@@ -196,7 +196,7 @@ BEGIN
             AND c.effective_from <= (jb.check_in_time AT TIME ZONE 'America/New_York')::date) THEN
       RAISE EXCEPTION 'legacy_custom_price_applies: only a whole-job total can override this clean';
     END IF;
-    -- M3-Q4: the originating unit's first clean settles at the prepaid amount.
+    -- The originating unit's first clean settles at the prepaid amount.
     IF EXISTS (SELECT 1 FROM public.rental_finance_contracts c
                WHERE c.subscription_id = j.subscription_id AND c.entitlement_id IS NOT NULL
                  AND NOT EXISTS (SELECT 1 FROM public.prepaid_entries e
@@ -238,7 +238,7 @@ DROP TRIGGER IF EXISTS guard_job_promo_job_total ON public.jobs;
 CREATE TRIGGER guard_job_promo_job_total BEFORE INSERT OR UPDATE OF promo_code_id ON public.jobs
   FOR EACH ROW EXECUTE FUNCTION public.guard_job_promo_job_total();
 
--- 4. Cleaner pay overrides (FR-A9.6, B-D15). Separate from price by design.
+-- 4. Cleaner pay overrides. Separate from price by design.
 CREATE TABLE IF NOT EXISTS public.pay_overrides (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   scope text NOT NULL CHECK (scope IN ('property', 'job')),
@@ -305,7 +305,7 @@ BEGIN
     SELECT COALESCE(NULLIF(c.hourly_rate_cents, 0), 1700) INTO rate FROM public.cleaners c WHERE c.id = NEW.cleaner_id;
     NEW.engine_pay_cents := round(COALESCE(j.expected_hours, 0) * COALESCE(rate, 1700));
   END IF;
-  -- O-3 (owner default: any amount above engine pay). Unit-scope rows apply to jobs not
+  -- A Super Admin approves any amount above engine pay. Unit-scope rows apply to jobs not
   -- yet known, so they always need a Super Admin; every freeze re-checks (section 5).
   IF (NEW.scope = 'property' OR NEW.amount_cents > NEW.engine_pay_cents) AND actor_role <> 'super_admin' THEN
     RAISE EXCEPTION 'pay_override_requires_super_admin';
@@ -343,7 +343,7 @@ BEGIN
   IF j.service_type IS DISTINCT FROM 'vacation_rental_subscription' THEN RETURN NEW; END IF;
   engine := round(COALESCE(j.expected_hours, 0) * COALESCE(NEW.frozen_hourly_rate_cents,
             (SELECT NULLIF(c.hourly_rate_cents, 0) FROM public.cleaners c WHERE c.id = NEW.cleaner_id), 1700));
-  -- Freeze re-check (O-3): an Admin-approved row that is above THIS cleaner's engine pay
+  -- Freeze re-check: an Admin-approved row that is above THIS cleaner's engine pay
   -- (lower rate, or fewer hours since it was saved) is not applied; the next valid row in
   -- precedence order, or engine pay, is frozen. Assignment never fails on an override.
   SELECT po.id, po.amount_cents INTO o FROM public.pay_overrides po
@@ -362,7 +362,7 @@ DROP TRIGGER IF EXISTS ops_freeze_working_rate_pay_override ON public.jobs_to_cl
 CREATE TRIGGER ops_freeze_working_rate_pay_override BEFORE INSERT OR UPDATE ON public.jobs_to_cleaners
   FOR EACH ROW EXECUTE FUNCTION public.assignment_freeze_pay_override();
 
--- 6. Audit every create and revoke (FR-A9.7), in the same statement as the change.
+-- 6. Audit every create and revoke, in the same statement as the change.
 CREATE OR REPLACE FUNCTION public.audit_money_override() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 DECLARE entity text := CASE TG_TABLE_NAME WHEN 'price_overrides' THEN 'price_override' ELSE 'pay_override' END;

@@ -4,7 +4,7 @@ import { getAdminAuth } from "@/lib/admin-auth";
 import { previewImport } from "@/lib/services/portfolio/csv-import.service";
 import { NO_STORE, portfolioErrorResponse } from "@/lib/services/portfolio/http";
 
-/** FR-A3.2/A3.3: validate and classify; writes nothing but the batch record. */
+/** Validate and classify; writes nothing but the batch record. */
 const body = z.object({ customerId: z.string().uuid(), csv: z.string().min(1).max(1_100_000) }).strict();
 
 export async function POST(request: NextRequest) {

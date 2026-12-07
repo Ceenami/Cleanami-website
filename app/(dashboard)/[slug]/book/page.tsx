@@ -49,7 +49,7 @@ export default async function BookOneOffPage() {
       });
       continue;
     }
-    // 3B M3: the same price source `priceOneOffCents` charges from (INV-01),
+    // The same price source `priceOneOffCents` charges from,
     // with this unit's live overrides, on the booking day.
     let price: number | null = null;
     if (p.bedCount != null && p.bathCount != null && p.laundryType != null) {

@@ -1,17 +1,17 @@
 /**
- * Phase 3B M3 hot-tub drain cadence (PRD §8.10; client N-D5, S23 §04, S23 T12).
+ * Hot-tub drain cadence (client N-D5, S23 §04, S23 T12).
  * Pure: Eastern day strings (YYYY-MM-DD) only.
  *
  * - Anchor = the last drain whose final evidence is complete (0082
  *   `properties.last_drain_completed_at`); with none recorded, the subscription start.
  * - Feeds create months of jobs at once, so a drain already scheduled on a live job
- *   (not canceled) also counts as the latest drain for later cleans (M3-Q2).
+ *   (not canceled) also counts as the latest drain for later cleans.
  * - A clean is drain-due when it is at least one cadence after that latest drain, and
  *   no live drain job sits less than one cadence after it (a booking inserted before an
  *   existing drain job never makes two drains close together).
  * - A canceled drain job no longer counts, so the next clean created after it takes
- *   the drain; jobs already issued keep their frozen terms (M3-Q1).
- * - Overdue: nothing completed or scheduled by anchor + cadence + 14 days (FR-A10.4).
+ *   the drain; jobs already issued keep their frozen terms.
+ * - Overdue: nothing completed or scheduled by anchor + cadence + 14 days.
  */
 export const DRAIN_CADENCE_DAYS = {
   "4_weeks": 28,
@@ -39,7 +39,7 @@ export function cadenceDays(cadence: string | null | undefined): number | null {
 }
 
 export type DrainUnit = {
-  /** The unit sells a periodic drain: has_hot_tub AND needs_drain AND a cadence (M3-Q3). */
+  /** The unit sells a periodic drain: has_hot_tub AND needs_drain AND a cadence. */
   hasHotTub: boolean;
   hotTubDrain: boolean;
   cadence: string | null;
@@ -70,7 +70,7 @@ export function planDrains(unit: DrainUnit, cleanDays: readonly string[], liveDr
   return out;
 }
 
-/** FR-A10.4: no drain completed or scheduled by anchor + cadence + 14 days. Returns the
+/** No drain completed or scheduled by anchor + cadence + 14 days. Returns the
  * day the drain became overdue, or null. */
 export function drainOverdueSince(unit: DrainUnit, today: string, liveDrainDays: readonly string[]): string | null {
   const days = cadenceDays(unit.cadence);

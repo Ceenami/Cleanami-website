@@ -14,7 +14,7 @@ export class PortfolioError extends Error {
 }
 
 /**
- * Append-only audit (0076 `admin_audit_log`, AF-09). `requestId` makes a retried
+ * Append-only audit (0076 `admin_audit_log`). `requestId` makes a retried
  * request a no-op: the second insert finds the first and changes nothing.
  */
 export async function writeAdminAudit(writer: PortfolioWriter, entry: AdminAuditEntry) {

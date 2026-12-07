@@ -1,4 +1,4 @@
--- 0080: Same-building sequential dispatch (Phase 3B M4; PRD v1.2 §7, §8.7 A7).
+-- 0080: Same-building sequential dispatch.
 --
 -- OWNER-APPLIED ONLY, after 0076 (location_groups). Independent of 0077–0079 and 0081/0082.
 -- Rehearse on TEST first. Never `drizzle-kit push`. Safe to run twice.
@@ -15,11 +15,11 @@
 --     set_same_building_dispatch(), which writes the append-only dispatch_switch_audit.
 --   * cleaner_job_plans(job_id, cleaner_id, planned_start, planned_end): a cleaner's planned
 --     window per unit on a multi-unit day. A separate table (not jobs_to_cleaners columns) so
---     planning never updates an assignment row and no pay/rate trigger fires (PRD §7 as built).
+--     planning never updates an assignment row and no pay/rate trigger fires.
 --     EXCLUDE (btree_gist): one cleaner's windows never overlap and are >= 10 minutes apart
 --     (half-open ranges: exactly 10 passes, 9 fails).
 --   * same_building_day_eval(jsonb): the predicate, pure (TS mirror lib/scheduling/same-building-rule.ts);
---     same_building_day_check/_ok gather the day from the tables; same_building_day_allows (PRD name).
+--     same_building_day_check/_ok gather the day from the tables; same_building_day_allows wraps them.
 --   * The same-day branch of all EIGHT live guard sites becomes "old condition AND NOT (predicate
 --     holds AND the other job is on the same Eastern day)". Legacy physical overlap still applies to
 --     adjacent-day jobs and to every pair not proven by stored windows.
@@ -28,14 +28,14 @@
 --   * A deferred constraint trigger re-verifies every written window against the cleaner's whole day
 --     at commit, so the database (not the application planner) is the authority.
 --
--- Rules (PRD §8.7 conditions 1–5, owner answers 4 Dec): switch on; every working job of the cleaner
+-- Rules: switch on; every working job of the cleaner
 -- that Eastern day is a rental unit in ONE verified, dispatch-enabled, unarchived location group;
--- solo jobs only (team jobs keep the one-job rule until Q6); nothing started; no standby role or
+-- solo jobs only (team jobs keep the one-job rule); nothing started; no standby role or
 -- offer-only commitment that day; each window inside its job's [check-in, deadline] and at least
 -- ceil(expected_hours × 60) minutes (null/0 h = 4 h); windows >= 10 minutes apart; Σ minutes +
 -- 10 × (units − 1) <= 540. The Super Admin same-day override GUC is unchanged.
 --
--- Client sources: N-C1–N-C6, N-T4, N-Q05, S23 T04–T08, T26, D01.6a–d (PRD App. A).
+-- Client sources: N-C1–N-C6, N-T4, N-Q05, S23 T04–T08, T26, D01.6a–d.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
@@ -320,7 +320,7 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $$
   SELECT public.same_building_day_check(cid, j, p_role, p_standby, p_require_window) IS NULL
 $$;
 
--- PRD FR-A7.1 name: may cid hold job jid in role on that day under the same-building rule? (preview,
+-- May cid hold job jid in role on that day under the same-building rule? (preview,
 -- or verify when a window is stored)
 CREATE OR REPLACE FUNCTION public.same_building_day_allows(cid uuid, jid uuid, p_role text)
 RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $$

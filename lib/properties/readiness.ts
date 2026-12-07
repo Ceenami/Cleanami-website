@@ -1,7 +1,7 @@
 import { isPointInServiceArea } from "@/lib/google-maps/serviceArea/index.ts";
 
 /**
- * FR-A2.7 unit readiness (S23 §01 "Unit-specific required data"; N-A3 "Missing
+ * Unit readiness (S23 §01 "Unit-specific required data"; N-A3 "Missing
  * required fields may remain Draft / Needs Details but block live activation").
  * Pure, so the admin/customer screens and the server agree on the same list.
  * Activation uses the existing rental checkout, which only accepts whole-number

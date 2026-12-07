@@ -48,7 +48,7 @@ export function buildPayBreakdown(input: {
   latePenaltyReason?: string | null;
   residentialPricing?: unknown;
   assignmentTerms?: unknown;
-  /** 3B M3: the assignment's frozen pay override (replaces base pay). */
+  /** The assignment's frozen pay override (replaces base pay). */
   payOverrideCents?: number | null;
 }): PayBreakdownData {
   const baseHours =

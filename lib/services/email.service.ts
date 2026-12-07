@@ -320,7 +320,7 @@ export function sendCancellationEmail(params: {
 }
 
 /**
- * 3B M2 (FR-A5.4, N-B4): one email per customer per sync listing every clean that
+ * Calendar review notice (N-B4): one email per customer per sync listing every clean that
  * now needs their review. Nothing is canceled or charged until it is resolved.
  */
 export function sendCalendarReviewEmail(params: {
@@ -347,7 +347,7 @@ export function sendCalendarReviewEmail(params: {
   );
 }
 
-/** 3B M3 FR-A9.5: notice before an accepted price cutover takes effect (>= 7 days). */
+/** Notice before an accepted price cutover takes effect (>= 7 days). */
 export function sendPriceChangeNoticeEmail(params: {
   to: string;
   name?: string;

@@ -338,7 +338,7 @@ export async function updateProperty(
     laundryLoads: mergedLaundryLoads,
   });
 
-  // 3B M3 (M3-T04): new custom prices are price-override rows with a reason,
+  // New custom prices are price-override rows with a reason,
   // effective date and audit. The legacy column can be kept or cleared, never
   // set or changed to a new positive amount. Rental units only: price_overrides is
   // rental-only, and a residential unit's column still marks an agreed custom price.
@@ -414,7 +414,7 @@ export async function updateProperty(
   // older builds. Comparing only the defaults made a successful re-save a no-op.
   // A calendar URL replacement must still be saved separately before reconciling.
   const calendarChanged = input.iCalUrl !== undefined && input.iCalUrl !== existing.iCalUrl;
-  // 3B M2 (FR-A5.1): a live unit's calendar changes only through the calendar panel,
+  // A live unit's calendar changes only through the calendar panel,
   // which previews the change and reconciles its bookings (reviews, never silent cancels).
   if (calendarChanged && existing.setupStatus === 'active' && existing.iCalUrl)
     throw new ScheduleUpdateError('Use "Replace calendar" on this unit so its upcoming cleans are reconciled with the new calendar.');

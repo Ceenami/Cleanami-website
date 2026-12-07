@@ -47,16 +47,16 @@ export async function ensureJobFinance(jobId: string) {
       job.serviceType !== "vacation_rental_subscription" || job.jobSource === "manual" || job.property.customer.skipPayment)
     throw new RentalFinanceError("Financial job scope or billing exception requires management review");
   if (job.paymentIntentId || job.paymentStatus) throw new RentalFinanceError("Enrolled job has an incompatible historical payment; reconcile before billing");
-  // 3B M3: the shared price source (engine, legacy column or override rows),
+  // The shared price source (engine, legacy column or override rows),
   // priced on the issued add-ons, not today's edited laundry/pet settings.
   const priced = await priceRentalJob({ property: requireServiceableProperty(job.property), months: job.subscription.durationMonths,
     snapshot: job.addonsSnapshot, jobId, cleanStart: job.checkInTime, hasPromo: !job.rentalCharge && !!job.promoCodeId, issuedAddons: true });
   const input = priced.input;
-  // A frozen receipt is final (INV-02): a later override that makes today's price
+  // A frozen receipt is final: a later override that makes today's price
   // refuse must not block the contract of a clean whose price is already locked.
   if (!job.rentalCharge && priced.refusal) throw new RentalFinanceError(priced.refusal);
   const quote = readRentalCharge(job.rentalCharge) ?? priced.candidate(false);
-  // A $0 or whole-job override never takes a promo (FR-A9.2, FR-A9.4).
+  // A $0 or whole-job override never takes a promo.
   if (!job.rentalCharge && job.promoCodeId && promoAllowed(quote)) {
     const { evaluation } = await resolvePromoCodeById(job.promoCodeId, quote.amountCents, job.property.customer.email);
     if (!evaluation.valid) throw new RentalFinanceError("The selected promo needs review before accepting a financial quote");
@@ -213,7 +213,7 @@ export async function cancelFinancialJob(jobId: string, source: "customer" | "ad
     return { late, count: paid.length, already: false };
   });
   let charged = false;
-  // A $0 override receipt has no fee to collect: no operation, no PaymentIntent (FR-A9.4).
+  // A $0 override receipt has no fee to collect: no operation, no PaymentIntent.
   if (result.late && f.quote.chargeAmountCents > 0) {
     try {
       const identity = `late:${jobId}`;

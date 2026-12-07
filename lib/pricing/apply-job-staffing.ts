@@ -27,10 +27,10 @@ export function buildJobStaffingUpdate(input: {
   property: JobStaffingProperty;
   checkInTime: Date;
   /**
-   * 3B M3: due-ness comes from the caller (lib/pricing/drain-cadence for calendar
+   * Due-ness comes from the caller (lib/pricing/drain-cadence for calendar
    * jobs; false for extra/manual cleans; the job's own frozen value on recalculation).
    * The old subscription-start window (`days % cadence < 7`) is gone: it made two
-   * consecutive turnovers due and ignored completed drains (PRD §8.10).
+   * consecutive turnovers due and ignored completed drains.
    */
   drainDue: boolean;
   existingSnapshot?: Record<string, unknown> | null;

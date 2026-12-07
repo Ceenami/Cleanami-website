@@ -5,7 +5,7 @@ import { readSameBuildingSwitch, setSameBuildingSwitch } from "@/lib/services/as
 import { errorChainText } from "@/lib/services/calendar/shared";
 import { NO_STORE } from "@/lib/services/portfolio/http";
 
-/** PRD FR-A7.7. Admins read the switch, the groups and the planned days; only a Super Admin changes it. */
+/** Admins read the switch, the groups and the planned days; only a Super Admin changes it. */
 export async function GET(request: NextRequest) {
   const auth = await getAdminAuth(request);
   if (!auth.isAdmin) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });

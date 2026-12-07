@@ -6,7 +6,7 @@ import { NO_STORE, portfolioErrorResponse, requestIdSchema } from "@/lib/service
 
 type Context = { params: Promise<{ id: string }> };
 
-/** AC-18: read-only preview so the admin sees the counts before confirming. */
+/** Read-only preview so the admin sees the counts before confirming. */
 export async function GET(request: NextRequest, { params }: Context) {
   const auth = await getAdminAuth(request);
   if (!auth.isAdmin) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
@@ -16,7 +16,7 @@ export async function GET(request: NextRequest, { params }: Context) {
   catch (error) { return portfolioErrorResponse(error, "GET /api/admin/portfolio/units/[id]/archive"); }
 }
 
-/** FR-A2.13. Returns the jobs it canceled and the ones left for an admin decision. */
+/** Returns the jobs it canceled and the ones left for an admin decision. */
 export async function POST(request: NextRequest, { params }: Context) {
   const auth = await getAdminAuth(request);
   if (!auth.isAdmin || !auth.actorId) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });

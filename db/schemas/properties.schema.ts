@@ -98,7 +98,7 @@ export const properties = pgTable(
      */
     specialInstructions: text("special_instructions"),
     /**
-     * 0076 (3B M1). A unit is an ordinary property (B-D1); these are null for single
+     * 0076. A unit is an ordinary property; these are null for single
      * houses. Only `active` units may have jobs (DB guard `guard_job_property_setup`);
      * only `draft`/`needs_details` may lack beds, baths or laundry type (CHECK
      * `properties_ready_fields_check`). Use `requireServiceableProperty` before pricing.
@@ -111,7 +111,7 @@ export const properties = pgTable(
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     archivedBy: text("archived_by"),
     archivedReason: text("archived_reason"),
-    /** 0078 (3B M2, B-D9). Admin switch: forces create-all blocks for a listing on two platforms. */
+    /** 0078. Admin switch: forces create-all blocks for a listing on two platforms. */
     multiPlatformListing: boolean("multi_platform_listing").default(false).notNull(),
     /** 0082: Eastern clean day of the last drain job with complete final evidence (SQL trigger). */
     lastDrainCompletedAt: date("last_drain_completed_at"),

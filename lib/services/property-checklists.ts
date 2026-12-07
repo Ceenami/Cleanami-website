@@ -141,7 +141,7 @@ export async function issuePropertyChecklist(
     where: eq(properties.id, property.id),
   });
   if (!found) throw new Error("Property not found");
-  // Issuing work needs the unit's facts (3B: drafts may lack them).
+  // Issuing work needs the unit's facts (drafts may lack them).
   const actualProperty = requireServiceableProperty(found);
   const photoRequirements = getRoomPhotoRequirements(actualProperty);
   const policy = await reader.query.propertyAssignmentPolicy.findFirst({

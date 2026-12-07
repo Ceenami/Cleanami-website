@@ -4,7 +4,7 @@ import { getAdminAuth } from "@/lib/admin-auth";
 import { createDraftCustomer } from "@/lib/services/portfolio/accounts.service";
 import { NO_STORE, portfolioErrorResponse, requestIdSchema } from "@/lib/services/portfolio/http";
 
-/** FR-A2.1: admin creates a draft customer (no payment, property or booking). */
+/** Admin creates a draft customer (no payment, property or booking). */
 const body = z.object({
   name: z.string().trim().min(2).max(200),
   email: z.email().max(320),

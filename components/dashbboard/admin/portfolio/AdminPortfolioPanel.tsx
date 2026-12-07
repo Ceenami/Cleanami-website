@@ -6,9 +6,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CsvUnitImport } from "./CsvUnitImport";
 
 /**
- * Phase 3B M1 admin portfolio panel (FR-A2.1-A2.8, FR-A2.13). Client-only, calls
+ * Admin portfolio panel. Client-only, calls
  * admin-guarded APIs; nothing is prefetched into the shared [slug] SSR payload.
- * Functional by design (PRD scope control): tables and small forms.
+ * Functional by design: tables and small forms.
  */
 type Unit = { id: string; address: string; buildingLabel: string | null; unitLabel: string | null; externalUnitId: string | null;
   locationGroupId: string | null; setupStatus: string; missing: string[]; syncError?: boolean };
@@ -72,7 +72,7 @@ export function AdminPortfolioPanel({ customerId }: { customerId: string }) {
                 <Link className="text-teal-700 underline" href={`/admin/properties/${u.id}`}>Details</Link>
                 {(u.setupStatus === "active" || u.setupStatus === "ready") && (
                   <button type="button" className="text-red-700 underline" onClick={async () => {
-                    // AC-18: show the counts before the admin confirms.
+                    // Show the counts before the admin confirms.
                     const preview = await fetch(`/api/admin/portfolio/units/${u.id}/archive`, { cache: "no-store" }).then((r) => r.json()).catch(() => null);
                     if (!preview || preview.error) { setMessage(preview?.error ?? "Could not check this unit's future cleans."); return; }
                     const warning = `This unit has ${preview.futureJobs} future clean(s): ${preview.willCancel} unassigned will be canceled (customer notified), ${preview.needDecision} need your decision afterwards.${preview.unusedPrepayment ? " Its unused prepayment will be held for review." : ""} History is kept.`;

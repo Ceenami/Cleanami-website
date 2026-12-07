@@ -3,7 +3,7 @@ import { cleanerAuthErrorStatus, getCleanerAuth } from "@/lib/cleaner-auth";
 import { getCleanerDayView, isDayParam } from "@/lib/queries/cleaner-day";
 
 /**
- * PRD FR-A8.1 day view data for the signed-in cleaner only. Separate from `/api/cleaner/jobs` so the
+ * Day view data for the signed-in cleaner only. Separate from `/api/cleaner/jobs` so the
  * list keeps its contract: the list never carries access details; this carries them only for the
  * cleaner's own working units on one day, through the job detail reader's rules.
  */

@@ -160,7 +160,7 @@ export async function findScheduleConflict(
   let row = (await conflicts(false))[0];
   if (!row) return null;
 
-  // Same-building sequential dispatch (PRD §8.7 A7): a day of units in one verified,
+  // Same-building sequential dispatch: a day of units in one verified,
   // dispatch-enabled building that the planner can sequence is neither a policy nor a physical
   // conflict. Asked only when a conflict was found, so a free day costs nothing more; with the
   // switch off the answer is always no and the result is today's.

@@ -1,5 +1,5 @@
 /**
- * Phase 3B M3 price resolver (PRD §8.9 B-D7, FR-A9.1). Pure: no DB, no provider.
+ * Price resolver. Pure: no DB, no provider.
  *
  * Modes, decided per clean:
  *  - `engine`    no override applies → today's engine output, untouched (receipt v1).
@@ -8,15 +8,15 @@
  *                legacy column absorbs every add-on and the term discount, as before.
  *  - `overrides` at least one applicable override row → integer-cent line items (v2).
  *
- * Override rules (client N-Q08, N-D2; owner answers 2 Dec, M3 trace §0):
+ * Override rules (client N-Q08, N-D2):
  *  - precedence per component: job override > unit override > engine (S23 §04);
  *  - a unit row applies when its `effectiveFrom` ≤ the clean's Eastern day; the newest
  *    such row wins;
  *  - `base` replaces base + sqft + large-property surcharge; with a base override no
- *    line gets the term discount (OA-1, Q-C3);
+ *    line gets the term discount;
  *  - add-on overrides apply only when the add-on is part of the service; `0` waives it;
- *    an overridden line is exact and never discounted (OA-5);
- *  - `job_total` replaces the whole job charge, drain included (OA-2), and never
+ *    an overridden line is exact and never discounted;
+ *  - `job_total` replaces the whole job charge, drain included, and never
  *    combines with a promo;
  *  - `0 < total < 50¢` cannot be charged and is refused; `0` is waived (no PaymentIntent).
  */

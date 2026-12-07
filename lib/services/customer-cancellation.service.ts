@@ -82,7 +82,7 @@ type PayAssignment = {
   cleanerId: string;
   urgentBonus: boolean | null;
   frozenHourlyRateCents?: number | null;
-  /** 3B M3: frozen at assignment by SQL (0081). */
+  /** Frozen at assignment by SQL (0081). */
   frozenPayOverrideCents?: number | null;
   residentialPayTerms?: unknown;
 };
@@ -199,7 +199,7 @@ async function chargeCustomerForLateCancel(
 
   const rental = job.serviceType === "vacation_rental_subscription";
   const frozen = rental ? readRentalCharge(job.rentalCharge) : null;
-  // Owner/VIP skip or a $0 override: nothing to collect, no PaymentIntent (FR-A9.4).
+  // Owner/VIP skip or a $0 override: nothing to collect, no PaymentIntent.
   if (frozen && chargeCollectsNothing(frozen)) return false;
   if (job.paymentIntentId) {
     // Local captured/authorized flags are not proof of current provider truth.
@@ -355,8 +355,8 @@ async function finalizeJobCancellation(
   if (lateCancel && job.serviceType === "vacation_rental_subscription" &&
       !job.paymentIntentId && !readRentalCharge(job.rentalCharge) && job.property &&
       !job.property.customer?.skipPayment && job.jobSource !== "manual") {
-    // 3B M3: the shared price source, so the late fee equals what the clean would
-    // have cost under the same engine, legacy column or override rows (INV-01).
+    // The shared price source, so the late fee equals what the clean would
+    // have cost under the same engine, legacy column or override rows.
     const priced = await priceRentalJob({ property: requireServiceableProperty(job.property), months: subscriptionMonths,
       snapshot: job.addonsSnapshot as RentalJobAddons | null, jobId: job.id, cleanStart: job.checkInTime,
       hasPromo: !!job.promoCodeId });

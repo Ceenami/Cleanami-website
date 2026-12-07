@@ -1,18 +1,17 @@
--- 0079: Feed replacement records and Calendar Discrepancy review
--- (Phase 3B M2; PRD v1.2 §7, §8.5).
+-- 0079: Feed replacement records and Calendar Discrepancy review.
 --
 -- OWNER-APPLIED ONLY, after 0078. Rehearse on TEST first. Never `drizzle-kit push`.
 -- Safe to run twice: tables/indexes IF NOT EXISTS; the backfill skips jobs that
--- already have any discrepancy, so it converts each audit exactly once (M2-DB-04).
--- Rollback: db/supabase/rollbacks/0079_rollback.sql (refuses once 3B data exists).
+-- already have any discrepancy, so it converts each audit exactly once.
+-- Rollback: db/supabase/rollbacks/0079_rollback.sql (refuses once data exists).
 --
--- Backfill (FR-A5.3, D03.3c): every future, not-started job that the old detector
+-- Backfill (D03.3c): every future, not-started job that the old detector
 -- kept with a `calendar_cancellation_review` audit becomes one `missing_assigned`
 -- discrepancy. From then on pre-authorize, automatic cancellation and sync leave it
 -- alone until the customer or an admin resolves it. Notices for these rows are sent
 -- by the next calendar sync (notified_at IS NULL), not by this migration.
 --
--- Client sources: N-B3, N-B4, N-T3, D01.5a-c, D03.3b-c (PRD App. A).
+-- Client sources: N-B3, N-B4, N-T3, D01.5a-c, D03.3b-c.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
@@ -20,7 +19,7 @@ DO $$ BEGIN
   IF to_regclass('public.calendar_feeds') IS NULL THEN RAISE EXCEPTION 'Apply 0078 before 0079'; END IF;
 END $$;
 
--- 1. Feed replacement record (FR-A5.1 step 2): the old feed's events and linked
+-- 1. Feed replacement record: the old feed's events and linked
 -- future jobs at the moment of replacement. Append-only.
 CREATE TABLE IF NOT EXISTS public.calendar_feed_changes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -47,7 +46,7 @@ DROP TRIGGER IF EXISTS protect_calendar_feed_changes ON public.calendar_feed_cha
 CREATE TRIGGER protect_calendar_feed_changes BEFORE UPDATE OR DELETE ON public.calendar_feed_changes
   FOR EACH ROW EXECUTE FUNCTION public.protect_calendar_feed_changes();
 
--- 2. Discrepancies (FR-A5.2-A5.5). One unresolved row per job.
+-- 2. Discrepancies. One unresolved row per job.
 CREATE TABLE IF NOT EXISTS public.calendar_discrepancies (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   property_id uuid NOT NULL REFERENCES public.properties(id),
@@ -115,7 +114,7 @@ DROP TRIGGER IF EXISTS guard_calendar_discrepancy ON public.calendar_discrepanci
 CREATE TRIGGER guard_calendar_discrepancy BEFORE UPDATE OR DELETE ON public.calendar_discrepancies
   FOR EACH ROW EXECUTE FUNCTION public.guard_calendar_discrepancy();
 
--- 3. Backfill (FR-A5.3 v1.1, IC-29). Future, not started, still live, never reviewed,
+-- 3. Backfill. Future, not started, still live, never reviewed,
 -- and a real calendar job (the old detector also flagged synthetic-UID manual jobs).
 INSERT INTO public.calendar_discrepancies (property_id, job_id, kind, old_snapshot)
 SELECT DISTINCT ON (j.id) j.property_id, j.id, 'missing_assigned',

@@ -10,7 +10,7 @@ export default async function CleanerJobsPage({
   searchParams: Promise<{ view?: string; date?: string }>;
 }) {
   const { view, date } = await searchParams;
-  // 3B M4 (FR-A8.1): /cleaner/jobs?view=day&date=YYYY-MM-DD. Data loads client-side from the
+  // /cleaner/jobs?view=day&date=YYYY-MM-DD. Data loads client-side from the
   // cleaner-scoped API; nothing is prefetched into this page.
   if (view === "day") {
     const day = date && DATE.test(date) ? date : easternToday();

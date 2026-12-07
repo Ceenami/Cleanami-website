@@ -71,7 +71,7 @@ export type CleanerJobSummary = {
   /** True when the property allows pets — the card shows the item 7 note. */
   petsAllowed: boolean;
   /**
-   * 3B M4 (FR-A8.2), additive: the unit's building label, and on a day with more than one working
+   * Additive: the unit's building label, and on a day with more than one working
    * job its order (1-based) and planned window. Null otherwise; older clients ignore them.
    */
   buildingLabel?: string | null;
@@ -115,7 +115,7 @@ function calculateExpectedPay(
       payOverrideCents: null,
     }).total;
   }
-  // 3B M3: a frozen pay override replaces base pay (same function as the payout).
+  // A frozen pay override replaces base pay (same function as the payout).
   if (payOverrideCents != null)
     return computeCleanerPay({ expectedHours: hours, hourlyRateCents: null, role, urgentBonus, laundryLoads, payOverrideCents }).total;
   let pay = hours * CLEANER_HOURLY_RATE;
@@ -243,7 +243,7 @@ export async function getCleanerUpcomingJobs(
     );
   const payoutByJob = new Map(ownPayouts.map((p) => [p.jobId, p]));
 
-  // 3B M4: planned windows (when 0080 is applied) and the order of each multi-job working day.
+  // Planned windows (when 0080 is applied) and the order of each multi-job working day.
   const planRows = (await sameBuildingReady())
     ? rows<{ job_id: string; planned_start: string; planned_end: string }>(
         await db.execute(sql`select job_id, planned_start::text, planned_end::text from public.cleaner_job_plans

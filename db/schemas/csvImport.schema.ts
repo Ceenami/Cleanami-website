@@ -2,7 +2,7 @@ import { pgTable, uuid, text, timestamp, integer, jsonb, index } from "drizzle-o
 import { customers } from "./customers.schema";
 
 /**
- * 0083 (3B M5). One row per previewed CSV unit file (FR-A3.4). The file is never
+ * 0083. One row per previewed CSV unit file. The file is never
  * stored; `result` holds per-row outcomes without credential columns. Guarded by
  * trigger `guard_csv_import_batch`: previewed -> committed | failed, then frozen.
  */

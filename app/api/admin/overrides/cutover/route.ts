@@ -14,7 +14,7 @@ const bodySchema = z.object({
   requestId: requestIdSchema,
 }).strict();
 
-/** FR-A9.5 review: units on the old all-in custom price; old vs new per clean. Read-only. */
+/** Review: units on the old all-in custom price; old vs new per clean. Read-only. */
 export async function GET(request: NextRequest) {
   const auth = await getAdminAuth(request);
   if (!auth.isAdmin || !auth.actorId) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });

@@ -163,7 +163,7 @@ export default async function Page({
       <ChecklistViewer title="Current property checklist" residential={propertyDetails.serviceType === "residential_one_time"}
         endpoint={`/api/properties/${id}/checklist-view${showAdminControls ? "" : "?ownerScope=1"}`} />
       <PrepaymentBalance propertyId={id} admin={showAdminControls} />
-      {/* 3B M2: client-only; the API checks admin or ownership of this unit. */}
+      {/* Client-only; the API checks admin or ownership of this unit. */}
       {propertyDetails.serviceType === "vacation_rental_subscription" && <CalendarFeedPanel propertyId={id} />}
       {propertyDetails.serviceType !== "residential_one_time" && (
         <PropertyChecklistBuilder propertyId={id} admin={showAdminControls} />

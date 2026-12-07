@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 
 /**
- * 3B M3: which drain ("deep_clean") jobs count as a drain that is scheduled or done,
+ * Which drain ("deep_clean") jobs count as a drain that is scheduled or done,
  * for the drain plan and the overdue check. A drain job counts when its clean day is
  * today or later (Eastern), or when the work happened (in progress through completed;
  * its evidence moves the 0082 anchor). A past drain job still unassigned/assigned was

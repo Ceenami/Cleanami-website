@@ -58,7 +58,7 @@ function CalendarJobCard({ job }: { job: CalendarJob }) {
 }
 
 export const JobCalendarView = () => {
-  // 3B M5 (FR-A6.2; client N-B6 unit/date/status): ?customer=<id> opens one customer's
+  // Client N-B6 (unit, date, status): ?customer=<id> opens one customer's
   // portfolio (from the Portfolio panel); unit and building filters appear for it.
   const customerId = useSearchParams().get("customer") ?? "";
   const [unitFilter, setUnitFilter] = useState("");

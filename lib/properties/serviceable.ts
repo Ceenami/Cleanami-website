@@ -1,5 +1,5 @@
 /**
- * 3B M1 (0076): a unit in `draft`/`needs_details` may lack beds, baths or laundry
+ * Since 0076, a unit in `draft`/`needs_details` may lack beds, baths or laundry
  * type. Every schedulable unit has them: the DB CHECK `properties_ready_fields_check`
  * allows nulls only before readiness, and `guard_job_property_setup` gives jobs only
  * to `active` units. Code that prices, staffs, issues or bills work narrows the

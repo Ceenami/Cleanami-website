@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 /**
- * Phase 3B M5 CSV unit import (PRD §8.3; client D01.2b, N-A4). Admin-only, client-only:
+ * CSV unit import (client D01.2b, N-A4). Admin-only, client-only:
  * calls admin-guarded APIs and adds nothing to the shared [slug] SSR payload.
  * Flow: template → choose file → preview (nothing saved) → calendar links checked →
  * import in steps of 25 rows → results file. The file stays in this browser tab; the
@@ -71,7 +71,7 @@ export function CsvUnitImport({ customerId, onImported }: { customerId: string; 
     finally { setBusy(null); }
   }
 
-  // AC-25: each new calendar link is fetched by the server, three per request.
+  // Each new calendar link is fetched by the server, three per request.
   async function runFeedChecks(batchId: string, checks: number[]) {
     for (let i = 0; i < checks.length; i += FEED_CHUNK) {
       setBusy(`Checking calendar links ${Math.min(i + FEED_CHUNK, checks.length)} of ${checks.length}…`);

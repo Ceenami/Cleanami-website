@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 /**
- * Phase 3B M4 same-building dispatch switch (PRD FR-A7.7). Client-only and admin-guarded by its API,
+ * Same-building dispatch switch. Client-only and admin-guarded by its API,
  * so nothing reaches the shared [slug] SSR payload. Only a Super Admin can change it.
  */
 type State =

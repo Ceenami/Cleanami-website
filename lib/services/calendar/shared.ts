@@ -10,7 +10,7 @@ export class CalendarError extends Error {
 }
 
 /**
- * T-53: Drizzle wraps driver errors ("Failed query: <sql> params: ..."); the RAISE
+ * Drizzle wraps driver errors ("Failed query: <sql> params: ..."); the RAISE
  * text is on the cause chain. Returns the innermost real message, never the SQL.
  */
 export function errorChainText(error: unknown): string {

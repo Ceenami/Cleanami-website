@@ -3,7 +3,7 @@ import { customerAuthErrorStatus, getCustomerAuth } from "@/lib/customer-auth";
 import { listDiscrepancies } from "@/lib/services/calendar/discrepancy.service";
 import { NO_STORE, calendarErrorResponse } from "@/lib/services/calendar/http";
 
-/** FR-A5.4 customer view: only the signed-in customer's units (RP-11). */
+/** Customer view: only the signed-in customer's units. */
 export async function GET() {
   const auth = await getCustomerAuth();
   if (!auth.customerId) return NextResponse.json({ error: auth.error ?? "Unauthorized" }, { status: customerAuthErrorStatus(auth.error), headers: NO_STORE });

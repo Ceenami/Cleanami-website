@@ -13,7 +13,7 @@ import { notifyAdmins } from "@/lib/queries/admin-notifications";
 import { jobMinutes } from "@/lib/scheduling/same-building-rule";
 
 /**
- * "Change start time" (PRD FR-A7.8; replaces "Extend Deadline", which moved the start too).
+ * "Change start time" (replaces "Extend Deadline", which moved the start too).
  *
  * Body: `{ newStart: "YYYY-MM-DDTHH:mm" }`, Eastern wall time. The finish-by time never changes.
  * - The start must be in the future, and the time from it to the finish-by must cover the clean's
@@ -23,7 +23,7 @@ import { jobMinutes } from "@/lib/scheduling/same-building-rule";
  *   that an admin set it, so property default times never overwrite it. That path refuses an
  *   issued clean whose time was already changed by hand, a non-rental clean, or a window shorter
  *   than the expected hours.
- * - Same-building days are re-planned first (FR-A7.6). If the cleaner's day no longer fits, only
+ * - Same-building days are re-planned first. If the cleaner's day no longer fits, only
  *   this job is released and re-offered; the cleaner and admins are told.
  */
 const WALL_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;

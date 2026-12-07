@@ -3,7 +3,7 @@ import { getAdminAuth } from "@/lib/admin-auth";
 import { csvTemplate } from "@/lib/portfolio/csv-import";
 import { NO_STORE } from "@/lib/services/portfolio/http";
 
-/** FR-A3.1: the template's columns are the validator's columns (AC-21). */
+/** The template's columns are the validator's columns. */
 export async function GET(request: NextRequest) {
   const auth = await getAdminAuth(request);
   if (!auth.isAdmin) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });

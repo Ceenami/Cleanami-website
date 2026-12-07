@@ -6,7 +6,7 @@ import { NO_STORE, calendarErrorResponse, uuidSchema } from "@/lib/services/cale
 
 type Context = { params: Promise<{ id: string }> };
 
-/** FR-A5.6: unpinning a kept clean is an audited admin action. */
+/** Unpinning a kept clean is an audited admin action. */
 export async function POST(request: NextRequest, { params }: Context) {
   const auth = await getAdminAuth(request);
   if (!auth.isAdmin || !auth.actorId) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });

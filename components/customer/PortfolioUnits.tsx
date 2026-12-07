@@ -8,7 +8,7 @@ import { CheckoutForm } from "@/components/customers/cta-booking-button/Checkout
 import { LATER_UNIT_CONSENT, RENTAL_FIRST_CLEAN_CONSENT } from "@/lib/billing/rental-consent";
 
 /**
- * Phase 3B M1 customer portfolio (FR-A2.4, FR-A2.8-A2.10). Client-only: it reads
+ * Customer portfolio. Client-only: it reads
  * the session-scoped /api/customer/units and nothing is prefetched on the server
  * (T-06/20). Shows each unit's status and missing details; activates ready units.
  */

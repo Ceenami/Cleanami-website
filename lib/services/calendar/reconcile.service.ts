@@ -29,15 +29,15 @@ import { moveCalendarJob } from "./move";
 import { CalendarError, easternDay, unitName } from "./shared";
 
 /**
- * Phase 3B M2: one reconcile pass per unit (PRD §8.4, §8.5; N-B1-N-B5, D01.4-5,
+ * One reconcile pass per unit (N-B1-N-B5, D01.4-5,
  * D03.3b-c). Replaces the old detect-then-sync pair, whose detector hard-deleted
- * jobs (T-08) and compared frozen composite UIDs that a moved booking no longer has.
+ * jobs and compared frozen composite UIDs that a moved booking no longer has.
  *
  * Order: fetch once → classify → health guard (Sync Error = no changes) → snapshot →
  * same reservation: move in place → gone reservation (future, not started only):
  * cancel-not-delete when nobody is committed, else review → new stays: create jobs.
  * Rules that never bend: sync never deletes a job; pinned jobs and jobs under review
- * are left alone; past, started and completed jobs are never touched (IC-28).
+ * are left alone; past, started and completed jobs are never touched.
  */
 type JobRow = {
   id: string; status: string; check_in_time: Date; check_out_time: Date; payment_intent_id: string | null;
@@ -65,17 +65,17 @@ async function loadJobs(propertyId: string): Promise<JobRow[]> {
       exists(select 1 from jobs_to_cleaners x where x.job_id=j.id) staffed,
       exists(select 1 from assignment_offers o where o.job_id=j.id and o.state='accepted') accepted
     from jobs j join calendar_job_links l on l.job_id=j.id
-    -- Calendar jobs only: manual/one-off jobs carry synthetic UIDs (T-08).
+    -- Calendar jobs only: manual/one-off jobs carry synthetic UIDs.
     where l.property_id=${propertyId}::uuid and j.job_source='ical'`)).map((j) => ({
     ...j, check_in_time: new Date(j.check_in_time), check_out_time: new Date(j.check_out_time), created_at: new Date(j.created_at),
   }));
 }
 
-/** Future and not started: the only jobs calendar changes may act on (B-D14). */
+/** Future and not started: the only jobs calendar changes may act on. */
 const isFutureLive = (j: JobRow, now: Date) =>
   ["unassigned", "assigned"].includes(j.status) && +j.check_in_time > +now && !j.started;
 
-/** B-D14: nobody is committed and no money is attached, so a removal cancels. */
+/** Nobody is committed and no money is attached, so a removal cancels. */
 const isRemovable = (j: JobRow) =>
   j.status === "unassigned" && !j.staffed && !j.accepted && !j.payment_intent_id && !j.payment_status && !j.pinned;
 
@@ -110,7 +110,7 @@ export async function reconcileUnitCalendar(input: { context: CalendarSyncContex
   return runPass({ property: found, feed, context: input.context, now: input.now });
 }
 
-/** B-D9: identified sources skip blocks unless the listing is multi-platform. */
+/** Identified sources skip blocks unless the listing is multi-platform. */
 function handlingFor(source: CalendarFeed["source"], stored: CalendarFeed["blockHandling"] | null, multiPlatform: boolean) {
   return effectiveBlockHandling({ blockHandling: stored ?? defaultBlockHandling(source) }, multiPlatform);
 }
@@ -154,7 +154,7 @@ async function runPass(input: { property: UnitProperty; feed: CalendarFeed; cont
 
 /**
  * Shared by sync and replacement. `matches` is set only for a replacement: then
- * old jobs follow FR-A5.2 (re-match or review) and are never canceled.
+ * old jobs are re-matched or reviewed and are never canceled.
  */
 async function applyPlan(input: {
   property: UnitProperty; feedId: string; context: CalendarSyncContext | null; now: Date; jobsNow: JobRow[];
@@ -175,7 +175,7 @@ async function applyPlan(input: {
   const moveTo = async (job: JobRow, target: Schedule | null, why: Record<string, unknown>) => {
     if (target && +job.check_in_time === +target.start && +job.check_out_time === +target.deadline) return;
     if (!target) return open(job, "date_changed_issued", { ...why, reason: "The new booking leaves no cleaning window" });
-    // M2-Q4: an authorization is tied to its date window; an admin decides.
+    // An authorization is tied to its date window; an admin decides.
     if (job.payment_status === "authorized") return open(job, "date_changed_issued", { ...why, to: target, reason: "Payment authorization exists" });
     const result = await moveCalendarJob(job.id, target, `calendar:${input.feedId}`, now);
     if (result.kind === "moved") s.moved++;
@@ -189,7 +189,7 @@ async function applyPlan(input: {
   const gone: JobRow[] = [];
 
   if (input.matches) {
-    // FR-A5.2: replacement. Same key behaves like a sync; the rest re-match or go to review.
+    // Replacement. Same key behaves like a sync; the rest re-match or go to review.
     const jobById = new Map(future.map((j) => [j.id, j]));
     for (const m of input.matches) {
       const job = jobById.get(m.jobId);
@@ -224,16 +224,16 @@ async function applyPlan(input: {
         reviews.delete(primary.id);
       }
       if (primary.pinned || reviews.has(primary.id)) continue;
-      // §8.4.3: act only on a change the feed itself made since the last healthy run.
+      // Act only on a change the feed itself made since the last healthy run.
       const prev = prevByKey.get(key);
       if (!prev || sameSchedule(scheduleOf(prev, property), target)) continue;
       await moveTo(primary, target, { from: { start: primary.check_in_time, deadline: primary.check_out_time }, reservationChanged: true });
     }
-    // §8.4.6 / B-D14: gone from a healthy feed (or explicitly cancelled in it).
+    // Gone from a healthy feed (or explicitly cancelled in it).
     for (const job of gone) {
       if (job.pinned || reviews.has(job.id)) continue;
       // Still linked to a replaced feed: a replacement that did not finish matching it.
-      // FR-A5.1/N-B3: such jobs are reviewed, never canceled automatically.
+      // N-B3: such jobs are reviewed, never canceled automatically.
       if (job.feed_id && job.feed_id !== input.feedId) {
         await open(job, "missing_from_new_feed", { reason: "Not matched to the replacement calendar" });
         continue;
@@ -264,8 +264,8 @@ async function applyPlan(input: {
 }
 
 /**
- * B-D14: cancel (never delete) through the existing cancellation path as a fee-free
- * business cancellation (M2-Q5), tell the customer which unit and date, and withdraw
+ * Cancel (never delete) through the existing cancellation path as a fee-free
+ * business cancellation, tell the customer which unit and date, and withdraw
  * pending offers with a notice to each offered cleaner.
  */
 async function cancelFromCalendar(job: JobRow, property: UnitProperty): Promise<boolean> {
@@ -293,7 +293,7 @@ async function cancelFromCalendar(job: JobRow, property: UnitProperty): Promise<
 }
 
 // ---------------------------------------------------------------------------
-// Attach / replace (§8.4.9, FR-A5.1): preview, then apply with the preview's token.
+// Attach / replace: preview, then apply with the preview's token.
 
 export type FeedChangePreview = {
   token: string; source: string; blockHandling: string; events: number; reservations: number; blocks: number;
@@ -359,7 +359,7 @@ export async function previewFeedChange(propertyId: string, url: string, now = n
 /**
  * Applies a reviewed preview. The token must match a fresh recomputation, so what
  * the person confirmed is what happens. A URL already active on another unit is
- * refused for customers and needs an audited reason from an admin (M2-Q8).
+ * refused for customers and needs an audited reason from an admin.
  */
 export async function applyFeedChange(input: {
   propertyId: string; url: string; token: string; actor: { kind: "admin"; actorId: string } | { kind: "customer"; customerId: string };
@@ -431,7 +431,7 @@ async function applyFeedChangeInternal(input: {
 export type { CalEvent };
 
 /**
- * FR-A5.5 admin re-match: the target is one event of the unit's active feed, read
+ * Admin re-match: the target is one event of the unit's active feed, read
  * from its stored snapshot (never from the browser), and the job moves in place.
  */
 export async function rematchToFeedEvent(discrepancyId: string, adminId: string, key: string, reason: string, requestId: string) {

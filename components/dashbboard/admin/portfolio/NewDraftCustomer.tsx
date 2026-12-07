@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-/** FR-A2.1: admin creates a draft customer — no payment, property or booking. */
+/** Admin creates a draft customer — no payment, property or booking. */
 export function NewDraftCustomer() {
   const router = useRouter();
   const [open, setOpen] = useState(false);

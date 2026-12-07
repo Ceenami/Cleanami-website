@@ -1,4 +1,4 @@
--- Rollback for 0076. OWNER-APPLIED ONLY, after 0077's rollback. Refuses once any 3B
+-- Rollback for 0076. OWNER-APPLIED ONLY, after 0077's rollback. Refuses once any
 -- data exists (non-active customers/units, unit fields, groups, audit rows, or a
 -- property missing a pricing fact): dropping them would lose history.
 BEGIN;
@@ -10,7 +10,7 @@ DO $$ BEGIN
                  OR bed_count IS NULL OR bath_count IS NULL OR laundry_type IS NULL)
      OR EXISTS (SELECT 1 FROM public.location_groups)
      OR EXISTS (SELECT 1 FROM public.admin_audit_log) THEN
-    RAISE EXCEPTION '0076 rollback refused: 3B account/unit data exists';
+    RAISE EXCEPTION '0076 rollback refused: account/unit data exists';
   END IF;
 END $$;
 DROP TRIGGER IF EXISTS guard_job_property_setup ON public.jobs;

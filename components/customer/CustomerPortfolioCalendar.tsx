@@ -6,9 +6,9 @@ import { useQuery } from "@tanstack/react-query";
 import { CALENDAR_STATUS_LABELS, type CalendarStatusGroup } from "@/lib/jobs/calendar-status";
 
 /**
- * Phase 3B M5 customer portfolio calendar (PRD FR-A6.3; client N-B6, D01.4a). Client-only:
+ * Customer portfolio calendar (client N-B6, D01.4a). Client-only:
  * reads /api/customer/jobs/calendar, which is scoped to the signed-in customer, so nothing
- * from this view is in the shared [slug] SSR payload (FR-A6.4). Eastern time throughout.
+ * from this view is in the shared [slug] SSR payload. Eastern time throughout.
  */
 type Job = { id: string; day: string | null; arrival: string | null; status: CalendarStatusGroup; review: boolean; unitId: string;
   unitName: string; address: string; serviceLabel: string; href: string };

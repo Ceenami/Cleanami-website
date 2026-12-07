@@ -10,21 +10,21 @@ import { revalidateSameBuildingJob } from "@/lib/services/assignment/same-buildi
 import { releaseJobForSchedule } from "@/lib/services/assignment/release-for-schedule";
 
 /**
- * Phase 3B M2, PRD §8.4.3-8.4.4 (N-B2, N-T2). Moves one not-started job to its
- * reservation's new schedule through the 0053 revision path (M2-Q2: source
+ * Calendar moves (N-B2, N-T2). Moves one not-started job to its
+ * reservation's new schedule through the 0053 revision path (source
  * `property_defaults`, actor `calendar:<feed>`), so every existing guard applies:
  * the revision guard (not started, no manual time change, window ≥ expected hours),
  * the term guards and the cleaner checks (availability, coverage, overlap, offers).
  *
- * Assigned cleaners are kept when the database accepts the move with them (M2-Q3:
- * today's checks are the eligibility predicate until M4). When a cleaner check
+ * Assigned cleaners are kept when the database accepts the move with them.
+ * When a cleaner check
  * refuses, only this job's assignment is released (offers revoked, reason recorded
  * in assignment_runs), the move is applied, and the assignment engine re-offers it on
  * the same cron run. Any other refusal is returned so the caller opens a
  * `date_changed_issued` discrepancy; the job is never deleted or re-priced
- * (its frozen receipt is untouched: §8.4.5).
+ * (its frozen receipt is untouched).
  *
- * M4 (FR-A7.6): a cleaner whose same-building day was planned is re-planned first with the new
+ * A cleaner whose same-building day was planned is re-planned first with the new
  * times (other units kept). If the day no longer fits, only this job is released, as above.
  */
 export type MoveOutcome =

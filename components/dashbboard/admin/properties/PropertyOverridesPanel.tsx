@@ -79,7 +79,7 @@ function Lines({ title, s }: { title: string; s: PriceSummary }) {
   );
 }
 
-/** 3B M3 FR-A9.2 / FR-A9.6: unit and clean overrides for price and cleaner pay. */
+/** Unit and clean overrides for price and cleaner pay. */
 export const PropertyOverridesPanel = ({ propertyId }: { propertyId: string }) => {
   const [prices, setPrices] = useState<PriceRow[]>([]);
   const [current, setCurrent] = useState<PriceSummary | null>(null);

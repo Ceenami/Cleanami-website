@@ -420,7 +420,7 @@ export async function getJobsForCalendar({
 }: {
   startDate: Date;
   endDate: Date;
-  /** 3B M5 (FR-A6.2, client N-B6 unit/date/status): optional admin filters, combined with AND. */
+  /** Optional admin filters (client N-B6: unit, date, status), combined with AND. */
   customerId?: string;
   propertyId?: string;
   building?: string;

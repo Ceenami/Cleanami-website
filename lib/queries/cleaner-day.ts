@@ -9,14 +9,14 @@ import { jobMinutes } from "@/lib/scheduling/same-building-rule";
 import { sameBuildingReady } from "@/lib/services/assignment/same-building";
 
 /**
- * Cleaner day view (PRD §8.8 A8, FR-A8.1): one Eastern day of the cleaner's WORKING jobs, grouped
+ * Cleaner day view: one Eastern day of the cleaner's WORKING jobs, grouped
  * by building, in planned order. Assignment-scoped: everything is read for this cleaner only.
  *
  * Per job, the access details, the pay and the status come from `getCleanerJobDetail`, the same
  * reader (and the same rules) as the job detail page, so the day view can never show more than the
  * detail. Pay per job: the recorded payout amount once one exists (what the cleaner is paid, also
  * for legacy payouts without a receipt), else the detail's frozen-terms pay. Each job keeps its own
- * payout (FR-A8.3); the daily total is the sum and is labelled an estimate until every job has one.
+ * payout; the daily total is the sum and is labelled an estimate until every job has one.
  */
 export type CleanerDayUnit = {
   jobId: string;

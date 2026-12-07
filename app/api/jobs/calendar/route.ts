@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
       ? new Date(searchParams.get("endDate")!)
       : new Date(new Date().getTime() + 30 * 24 * 60 * 60 * 1000);
 
-    // 3B M5 (FR-A6.2): optional filters, validated before they reach the query.
+    // Optional filters, validated before they reach the query.
     const customerId = searchParams.get("customerId") || undefined;
     const propertyId = searchParams.get("propertyId") || undefined;
     const building = searchParams.get("building") || undefined;

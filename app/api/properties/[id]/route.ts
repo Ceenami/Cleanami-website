@@ -120,7 +120,7 @@ export async function PATCH(
       allowOutOfServiceArea: confirmOutOfServiceArea === true,
       actor: userId ?? "admin",
     });
-    // 3B M1: a unit that is not live yet follows its facts (needs details ↔ ready).
+    // A unit that is not live yet follows its facts (needs details ↔ ready).
     const setupStatus = await refreshPreActiveStatus(db, idParsed.data.propertyId);
     return NextResponse.json({ success: true, ...result, setupStatus });
   } catch (err) {

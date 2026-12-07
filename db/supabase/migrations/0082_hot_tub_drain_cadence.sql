@@ -1,18 +1,17 @@
--- 0082: Hot-tub drain cadence from the last verified completed drain
--- (Phase 3B M3; PRD v1.2 §7, §8.10).
+-- 0082: Hot-tub drain cadence from the last verified completed drain.
 --
 -- OWNER-APPLIED ONLY, after 0081. Rehearse on TEST first. Never `drizzle-kit push`.
 -- Safe to run twice. Rollback: db/supabase/rollbacks/0082_rollback.sql.
 --
 -- * properties.last_drain_completed_at (Eastern clean day of the last drain job whose
---   final evidence is complete), last_drain_job_id, drain_overdue_since (FR-A10.1/A10.4).
+--   final evidence is complete), last_drain_job_id, drain_overdue_since.
 -- * A drain job's evidence reaching `complete` moves the anchor forward in the same
---   transaction (FR-A10.3) and clears the overdue flag. The anchor never moves back.
+--   transaction and clears the overdue flag. The anchor never moves back.
 -- * Due-ness itself stays in jobs.addons_snapshot (hotTubServiceLevel = 'deep_clean'),
 --   frozen at issue by the existing row guard; nothing here changes an issued job.
 -- * Backfill: the latest completed drain job per property (production 2 Dec: none).
 --
--- Client sources: N-D5, D01.7c, S23 §04, S23 T12 (PRD App. A).
+-- Client sources: N-D5, D01.7c, S23 §04, S23 T12.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 

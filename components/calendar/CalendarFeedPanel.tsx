@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 /**
- * Phase 3B M2 unit calendar (PRD §8.4.7, §8.4.9, FR-A5.1; N-B1, N-B3, N-B5).
+ * Unit calendar (N-B1, N-B3, N-B5).
  * Shows the feed's source and health, and attaches or replaces it only through a
  * preview that the person confirms. Client-only: admin or the owning customer.
  */

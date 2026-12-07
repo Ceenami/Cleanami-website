@@ -30,7 +30,7 @@ function emptyImports(file) {
   const disabledFinance = { prepareFinancialJob: async()=>false, isFinancialJob:async()=>false, cancelFinancialJob:async()=>null, jobFinance:async()=>null };
   const adapters = { '@/lib/services/payment/rental-finance.service':disabledFinance, './payment/rental-finance.service':disabledFinance,
     '@/lib/services/payment/rental-finance-reconciliation':{reconcileRentalFinancialPayment:async()=>false},
-    // 3B M1: real pure narrowing helper, not a stub.
+    // Real pure narrowing helper, not a stub.
     '@/lib/properties/serviceable': pure('lib/properties/serviceable.ts') };
   return Object.fromEntries([...fs.readFileSync(path.join(tree, file), "utf8").matchAll(/from\s+["']([^"']+)["']/g)].map(m => [m[1], adapters[m[1]] ?? {}]));
 }
@@ -67,7 +67,7 @@ function pricing(config = rules()) {
     "@/lib/pricing/staffing-logic": pure("lib/pricing/staffing-logic.ts"),
   });
 }
-// 3B M3: the shared rental price source, loaded for real around a given calculator.
+// The shared rental price source, loaded for real around a given calculator.
 // No override rows (these fixtures predate 0081), so it must equal today's engine/legacy.
 function priceSource(calc) {
   const file = "lib/services/pricing/rental-price.service.ts";
@@ -105,7 +105,7 @@ async function seed(options = {}) {
   const [customer] = await db.insert(schema.customers).values({ name: "Synthetic owner", email: crypto.randomUUID()+"@example.invalid", skipPayment: options.skip ?? false, stripeCustomerId: "cus_fixture" }).returning();
   const [property] = await db.insert(schema.properties).values({ customerId: customer.id, address: "Synthetic home", bedCount: 3, bathCount: "2", sqFt: 1500, laundryType: "none", laundryLoads: null, hasHotTub: false, hotTubServiceLevel: false, hotTubDrain: false, petsAllowed: false, ...options.property }).returning();
   const [subscription] = await db.insert(schema.subscriptions).values({ customerId: customer.id, propertyId: property.id, durationMonths: options.months ?? 1, status: "active", startDate: "2030-01-01", endDate: "2031-01-01" }).returning();
-  // 3B M3: due-ness comes from lib/pricing/drain-cadence (29 Jan = one 4-week cadence after the 1 Jan start).
+  // Due-ness comes from lib/pricing/drain-cadence (29 Jan = one 4-week cadence after the 1 Jan start).
   const drainDue = drains.isDrainDue({ hasHotTub: property.hasHotTub && property.hotTubServiceLevel, hotTubDrain: property.hotTubDrain,
     cadence: property.hotTubDrainCadence, lastCompletedDrain: null, subscriptionStart: "2030-01-01" }, "2030-01-29", []);
   const issued = staffing.buildJobStaffingUpdate({ property, checkInTime: new Date("2030-01-29T14:00Z"), drainDue }).addonsSnapshot;

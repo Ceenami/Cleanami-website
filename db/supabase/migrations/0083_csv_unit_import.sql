@@ -1,22 +1,21 @@
--- 0083: CSV unit import batches and the portfolio-calendar index
--- (Phase 3B M5; PRD v1.2 §7, §8.3 FR-A3.4, §8.6 FR-A6.5).
+-- 0083: CSV unit import batches and the portfolio-calendar index.
 --
 -- OWNER-APPLIED ONLY, after 0076. Rehearse on TEST first. Never `drizzle-kit push`.
 -- Safe to run twice. Rollback: db/supabase/rollbacks/0083_rollback.sql.
 --
--- * csv_import_batches: one row per previewed CSV file. The file itself is never stored
---   (PRD §12); `result` holds per-row outcomes without credential columns (no entry,
+-- * csv_import_batches: one row per previewed CSV file. The file itself is never stored;
+--   `result` holds per-row outcomes without credential columns (no entry,
 --   parking or special instructions, no calendar links). Commit re-sends the same file and
 --   must match `file_sha256`; each row is applied under its own request id, so a retried
 --   chunk is a no-op.
 -- * State: previewed -> committed | failed. A committed or failed batch is frozen.
 -- * jobs(property_id, check_in_time): the customer portfolio calendar reads one customer's
---   units over at most 62 days (FR-A6.5, < 1 s for 30 units).
--- * Existing rows are unchanged. Nothing reads the new table until the M5 code is deployed.
+--   units over at most 62 days (< 1 s for 30 units).
+-- * Existing rows are unchanged. Nothing reads the new table until the code is deployed.
 --
 -- Client sources: D01.2b "30+ row CSV import with validation and safe re-import";
 -- N-A4 (27 Nov) "template, validation/preview, duplicate detection, import results and safe
--- re-import"; D01.4a / N-B6 portfolio calendar (PRD App. A).
+-- re-import"; D01.4a / N-B6 portfolio calendar.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
@@ -76,7 +75,7 @@ DROP TRIGGER IF EXISTS guard_csv_import_batch ON public.csv_import_batches;
 CREATE TRIGGER guard_csv_import_batch BEFORE UPDATE OR DELETE ON public.csv_import_batches
   FOR EACH ROW EXECUTE FUNCTION public.guard_csv_import_batch();
 
--- FR-A6.5: one customer's units over a date range.
+-- One customer's units over a date range.
 CREATE INDEX IF NOT EXISTS jobs_property_check_in_idx ON public.jobs (property_id, check_in_time);
 
 COMMIT;

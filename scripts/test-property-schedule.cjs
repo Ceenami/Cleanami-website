@@ -757,7 +757,7 @@ async function run() {
     }
     assert.equal((await row(schema.properties, schema.properties.id, f.property.id)).bedCount, 4);
   });
-  await test("non-time admin edits do not reconcile; a live unit's calendar is replaced only through the calendar panel (3B M2)", async () => {
+  await test("non-time admin edits do not reconcile; a live unit's calendar is replaced only through the calendar panel", async () => {
     const f = await seed({ defaultCheckOutTime: "12:45:00" });
     const j = await job(f, {
       jobSource: "ical",
@@ -1386,7 +1386,7 @@ async function run() {
       at("2030-10-23", "11:00").toISOString(),
     );
   });
-  await test("a booking calendar sync moved still updates with new property times (3B M2 link key)", async () => {
+  await test("a booking calendar sync moved still updates with new property times (link key)", async () => {
     const f = await seed({
       defaultCheckOutTime: "12:45:00",
       defaultCheckInTime: "17:30:00",

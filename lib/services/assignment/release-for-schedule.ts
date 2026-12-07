@@ -8,7 +8,7 @@ type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 /**
  * Release one not-started job from its cleaners because its new time no longer fits them
- * (PRD §8.4.4, FR-A7.6, N-C4): revoke its open offers, unassign it, remove its assignment rows
+ * (client N-C4): revoke its open offers, unassign it, remove its assignment rows
  * (planned windows go with them) and record who was released and why. Only this job is touched;
  * the cleaners' other jobs stay as they are. The engine re-offers it on its next run.
  *

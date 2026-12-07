@@ -6,7 +6,7 @@ import { calendarRange, isCalendarStatusGroup } from "@/lib/jobs/calendar-status
 import { NO_STORE } from "@/lib/services/portfolio/http";
 
 /**
- * FR-A6.1: the signed-in customer's portfolio calendar, ≤ 62 Eastern days.
+ * The signed-in customer's portfolio calendar, ≤ 62 Eastern days.
  * The customer comes only from the session; unit/building/status only narrow it.
  */
 const uuid = z.string().uuid();

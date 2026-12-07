@@ -48,7 +48,7 @@ export type CleanerPayInput = {
   urgentBonus?: boolean | null;
   arrivalDelayMinutes?: number | null;
   /**
-   * 3B M3 (FR-A9.6, OA-3): the assignment's frozen pay override
+   * The assignment's frozen pay override
    * (`jobs_to_cleaners.frozen_pay_override_cents`). It replaces base pay only;
    * laundry and urgent bonuses still apply and the late deduction is capped on it.
    * REQUIRED on purpose (null = none) so the compiler finds every payout path.

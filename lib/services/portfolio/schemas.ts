@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-/** Shared request shapes for unit routes (admin prepares units; FR-A2.6/A2.7). */
+/** Shared request shapes for unit routes (admin prepares units). */
 const time = z.string().regex(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$/).transform((t) => (t.length === 5 ? `${t}:00` : t));
 export const unitFactsSchema = z.object({
   bedCount: z.number().int().min(1).max(20).nullable().optional(),

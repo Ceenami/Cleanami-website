@@ -11,7 +11,7 @@ import { lockRequest, priorRequest, writeAdminAudit } from "@/lib/services/portf
 import { CalendarError, unitName } from "./shared";
 
 /**
- * Phase 3B M2 (PRD §7 0078, §8.4.7). Feed records and their latest snapshot. Every
+ * Feed records and their latest snapshot. Every
  * write to calendar_feeds goes through this module; properties.ical_url is kept as
  * the mirror of the active feed's URL for existing readers.
  */
@@ -86,7 +86,7 @@ export async function recordFeedFailure(feed: CalendarFeed, error: string, now: 
   return updated;
 }
 
-/** IC-15: another unit whose active feed has the same URL. */
+/** Another unit whose active feed has the same URL. */
 export async function duplicateFeedUnit(propertyId: string, url: string) {
   const [other] = await db.select({ propertyId: calendarFeeds.propertyId, address: properties.address, unitLabel: properties.unitLabel })
     .from(calendarFeeds).innerJoin(properties, eq(properties.id, calendarFeeds.propertyId))
@@ -111,7 +111,7 @@ export async function feedStatus(propertyId: string) {
   };
 }
 
-/** B-D9 / M2-Q1: admin switch; a multi-platform listing creates a clean for every event. */
+/** Admin switch; a multi-platform listing creates a clean for every event. */
 export async function setMultiPlatformListing(propertyId: string, enabled: boolean, adminId: string, reason: string, requestId: string) {
   return db.transaction(async (tx) => {
     await lockRequest(tx, requestId);

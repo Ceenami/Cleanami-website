@@ -1,5 +1,5 @@
 /**
- * Same-building dispatch predicate (PRD v1.2 §8.7 A7, FR-A7.1/A7.4), the pure TypeScript mirror of
+ * Same-building dispatch predicate, the pure TypeScript mirror of
  * `public.same_building_day_eval(jsonb)` in migration 0080. Same facts in, same answer out: the
  * parity test runs both on random facts. Change one only together with the other.
  *

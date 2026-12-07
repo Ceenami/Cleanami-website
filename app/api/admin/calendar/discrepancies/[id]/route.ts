@@ -24,7 +24,7 @@ export async function GET(request: NextRequest, { params }: Context) {
   catch (error) { return calendarErrorResponse(error, "GET /api/admin/calendar/discrepancies/[id]"); }
 }
 
-/** FR-A5.5 admin actions: keep (pin), confirm removal, re-match, reopen a request. */
+/** Admin actions: keep (pin), confirm removal, re-match, reopen a request. */
 export async function POST(request: NextRequest, { params }: Context) {
   const auth = await getAdminAuth(request);
   if (!auth.isAdmin || !auth.actorId) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });

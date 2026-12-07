@@ -32,7 +32,7 @@ const SERVICE_RADIUS_MILES = 25;
  * blocks it; a Super Admin may override with a reason.
  *
  * - `same_building` — the cleaner works that day, but every job is in one verified,
- * dispatch-enabled building and the planner sequences the day (PRD §8.7 A7). Assignable;
+ * dispatch-enabled building and the planner sequences the day. Assignable;
  * the planned windows are stored on assignment.
  *
  * That distinction is the whole point of keeping both rules on

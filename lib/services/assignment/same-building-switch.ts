@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { sameBuildingReady } from "./same-building";
 
 /**
- * Same-building dispatch switch (PRD FR-A7.7): one global row plus a per-group flag, both off by
+ * Same-building dispatch switch: one global row plus a per-group flag, both off by
  * default. Changes go only through `set_same_building_dispatch` (Super Admin, reason, append-only
  * `dispatch_switch_audit`). Turning a switch off returns NEW assignments to the one-job rule at
  * once. Turning it off unassigns nobody: days already planned are listed here for review. A later

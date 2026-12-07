@@ -7,9 +7,9 @@ import { activationOptions } from "./activation.service";
 import { PortfolioError } from "./audit";
 
 /**
- * Portfolio read models (FR-A2.4, FR-A2.8, FR-A2.12). Counts are derived from rows.
- * The customer view carries no location-group data and no entry credentials
- * (DEC-017); the admin view adds the group id and audit-relevant status fields.
+ * Portfolio read models. Counts are derived from rows.
+ * The customer view carries no location-group data and no entry credentials;
+ * the admin view adds the group id and audit-relevant status fields.
  */
 async function unitsOf(customerId: string) {
   return db.select().from(properties)
@@ -17,7 +17,7 @@ async function unitsOf(customerId: string) {
     .orderBy(asc(properties.buildingLabel), asc(properties.unitLabel), asc(properties.address));
 }
 
-/** 3B M2 (N-B5): units whose active calendar is failing show "Sync Error". */
+/** Sync Error (N-B5): units whose active calendar is failing show "Sync Error". */
 async function failingUnits(ids: string[]) {
   if (!ids.length) return new Set<string>();
   const list = await db.select({ propertyId: calendarFeeds.propertyId }).from(calendarFeeds)

@@ -106,7 +106,7 @@ export type PropertyDetails = {
   laundryLoads: number | null;
   hotTubServiceLevel: boolean;
   hotTubDrainCadence: string | null;
-  /** 3B M3 drain cadence (M3-Q3): a drain needs a hot tub, the drain service and a cadence. */
+  /** Drain cadence: a drain needs a hot tub, the drain service and a cadence. */
   hasHotTub?: boolean;
   hotTubDrain?: boolean;
   /** 0082 anchor: Eastern day of the last drain with complete final evidence. */
@@ -129,7 +129,7 @@ const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "Unknown error";
 
 /**
- * Calendar job creation. Phase 3B M2: fetching, classification, identity, moves,
+ * Calendar job creation. Fetching, classification, identity, moves,
  * removals and the feed health guard live in `lib/services/calendar/reconcile.service.ts`,
  * which hands this class only the stays that need a new job.
  */
@@ -225,7 +225,7 @@ export class ICalService {
   }
 
   /**
-   * 3B M3 (PRD §8.10): drain-due per clean day for this batch, anchored on the last
+   * Drain-due per clean day for this batch, anchored on the last
    * completed drain and on drains already scheduled on live jobs (lib/pricing/drain-cadence).
    * Replaces the subscription-start modulo window, which could make two consecutive
    * turnovers due and ignored completed drains.
@@ -267,8 +267,8 @@ export class ICalService {
 
   /**
    * Creates jobs for stays the reconcile pass decided are new. Each stay carries its
-   * own next arrival (taken from the full classified list, §8.4.8). The first-clean
-   * gate, recorded term, staffing and checklist issue are unchanged from M0a.
+   * own next arrival (taken from the full classified list). The first-clean
+   * gate, recorded term, staffing and checklist issue are unchanged.
    */
   public async createJobs(
     events: PlannedEvent[],

@@ -104,7 +104,7 @@ export async function completeOnboardingForPayment(
   formData: SignupFormData,
   paymentIntentId: string,
   /**
-   * 3B M1 (FR-A2.9): activate a unit the admin already prepared instead of
+   * Activate a unit the admin already prepared instead of
    * creating a property. Every payment check below is unchanged; only the
    * property step differs: the existing unit is locked, must belong to the paying
    * customer, be `ready` and match the paid address, and becomes `active`.
@@ -354,7 +354,7 @@ export async function completeOnboardingForPayment(
             stripeCustomerId,
             portalAccessEnabled: true,
             updatedAt: new Date(),
-            // 3B M1 (FR-A2.3): a draft/invited account becomes active on its first paid booking.
+            // A draft/invited account becomes active on its first paid booking.
             ...activateOnPaidBooking,
           },
         })

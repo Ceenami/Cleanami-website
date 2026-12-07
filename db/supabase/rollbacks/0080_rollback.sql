@@ -1,7 +1,7 @@
--- 0080 rollback (Phase 3B M4). OWNER-APPLIED ONLY. Restores the eight guard bodies exactly as
+-- 0080 rollback. OWNER-APPLIED ONLY. Restores the eight guard bodies exactly as
 -- reviewed before 0080 (0073 / 0053) and removes the dispatch objects. Refuses while the switch or a
 -- group is on, or once planned windows or switch history exist (turn dispatch off first; history is
--- kept, as in the M3 rollbacks). btree_gist stays installed (harmless, may be shared).
+-- kept, as in the 0081 and 0082 rollbacks). btree_gist stays installed (harmless, may be shared).
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 DO $$ BEGIN

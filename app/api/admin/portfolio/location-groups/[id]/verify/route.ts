@@ -6,7 +6,7 @@ import { NO_STORE, portfolioErrorResponse, requestIdSchema } from "@/lib/service
 
 type Context = { params: Promise<{ id: string }> };
 
-/** FR-A2.5: verification is a separate, audited admin step (used by M4 dispatch). */
+/** Verification is a separate, audited admin step (used by dispatch). */
 export async function POST(request: NextRequest, { params }: Context) {
   const auth = await getAdminAuth(request);
   if (!auth.isAdmin || !auth.actorId) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });

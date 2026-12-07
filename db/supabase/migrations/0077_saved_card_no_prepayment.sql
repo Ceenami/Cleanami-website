@@ -1,5 +1,5 @@
 -- 0077: Later-added rental units use the saved card with no prepayment
--- (Phase 3B M1; PRD v1.2 §7, FR-A2.10/FR-A2.11; D01.3a-c, N-A5).
+-- (D01.3a-c, N-A5).
 --
 -- OWNER-APPLIED ONLY, after 0076. Rehearse on TEST first. Safe to run twice.
 -- Rollback: db/supabase/rollbacks/0077_rollback.sql (refuses once a

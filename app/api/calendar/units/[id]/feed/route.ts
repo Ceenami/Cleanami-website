@@ -24,7 +24,7 @@ const applySchema = z.object({
   duplicateReason: z.string().trim().max(1000).optional(),
 }).strict();
 
-/** FR-A5.1 / §8.4.9: apply exactly the change the preview showed (token). */
+/** Apply exactly the change the preview showed (token). */
 export async function POST(request: NextRequest, { params }: Context) {
   const { id } = await params;
   const actor = await unitActor(request, id);

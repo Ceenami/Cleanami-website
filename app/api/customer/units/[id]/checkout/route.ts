@@ -6,7 +6,7 @@ import { NO_STORE, portfolioErrorResponse } from "@/lib/services/portfolio/http"
 
 type Context = { params: Promise<{ id: string }> };
 
-/** FR-A2.9 step 1: frozen first-clean checkout for the account's first unit.
+/** Frozen first-clean checkout for the account's first unit.
  * The form is built server-side from the stored unit; the client sends only the term. */
 export async function POST(request: NextRequest, { params }: Context) {
   const auth = await getCustomerAuth();

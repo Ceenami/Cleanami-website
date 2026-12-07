@@ -20,7 +20,7 @@ const bodySchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("create"), ...fields, requestId: requestIdSchema }).strict(),
 ]).refine(shape, "A clean override has no effective date; a unit override needs one and cannot be a whole-job total.");
 
-/** FR-A9.2: a unit's price overrides (history included) and its current price lines. */
+/** A unit's price overrides (history included) and its current price lines. */
 export async function GET(request: NextRequest) {
   const auth = await getAdminAuth(request);
   if (!auth.isAdmin || !auth.actorId) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });

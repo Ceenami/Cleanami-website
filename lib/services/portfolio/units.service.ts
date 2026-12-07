@@ -7,8 +7,8 @@ import { preActiveStatus, unitReadiness, type ReadinessInput } from "@/lib/prope
 import { lockRequest, PortfolioError, priorRequest, writeAdminAudit, type PortfolioWriter } from "./audit";
 
 /**
- * Phase 3B M1 units and location groups (PRD FR-A2.5-A2.8, FR-A2.12; D01.1b,
- * N-A1, N-A3, N-Q04, S23 §01). A unit is an ordinary `properties` row (B-D1).
+ * Units and location groups (D01.1b,
+ * N-A1, N-A3, N-Q04, S23 §01). A unit is an ordinary `properties` row.
  * Admin-only writes; customers read their own units through the existing scoped
  * property queries and never see `location_groups`.
  */
@@ -29,7 +29,7 @@ export type UnitLabels = { buildingLabel?: string | null; unitLabel?: string | n
 
 const clean = (v: string | null | undefined) => (v === undefined ? undefined : v === null ? null : v.trim() || null);
 
-/** Unique-index violations from 0076 become an actionable message (AC-04). */
+/** Unique-index violations from 0076 become an actionable message. */
 function translateUniqueViolation(error: unknown): never {
   // Drizzle wraps the driver error ("Failed query: …"); the constraint name is on
   // the cause. Read the whole chain so the admin never sees raw SQL.
@@ -76,17 +76,17 @@ function factValues(f: UnitFacts) {
   };
 }
 
-/** Optional inputs for bulk callers (CSV import, FR-A3.4). */
+/** Optional inputs for bulk callers (CSV import). */
 export type UnitWriteOptions = {
   /** Already geocoded (once per distinct address); omit to geocode here. null = could not be verified. */
   coordinates?: { latitude: number; longitude: number } | null;
   /** Audit reason, e.g. the import batch and row. */
   reason?: string;
-  /** B-D9 flag, set at creation (CSV column multi_platform_listing). */
+  /** Flag, set at creation (CSV column multi_platform_listing). */
   multiPlatformListing?: boolean;
 };
 
-/** Audit snapshot without credentials (DEC-017: entry instructions never leave the property row). */
+/** Audit snapshot without credentials (entry instructions never leave the property row). */
 function auditView(p: typeof properties.$inferSelect) {
   return { setupStatus: p.setupStatus, address: p.address, bedCount: p.bedCount, bathCount: p.bathCount, sqFt: p.sqFt,
     laundryType: p.laundryType, laundryLoads: p.laundryLoads, buildingLabel: p.buildingLabel, unitLabel: p.unitLabel,
@@ -94,7 +94,7 @@ function auditView(p: typeof properties.$inferSelect) {
     multiPlatformListing: p.multiPlatformListing };
 }
 
-/** FR-A2.6/A2.7: admin prepares a unit; missing facts leave it `needs_details`. */
+/** Admin prepares a unit; missing facts leave it `needs_details`. */
 export async function createUnit(customerId: string, input: { address: string } & UnitFacts & UnitLabels, actor: string, requestId: string, options: UnitWriteOptions = {}) {
   const address = input.address.trim();
   if (address.length < 5) throw new PortfolioError("Enter the unit's street address.", 400);
@@ -202,7 +202,7 @@ export function normalizeAddress(address: string) {
   return address.toLowerCase().replace(/[.,#]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-/** FR-A2.5: admin-owned group. Verification is a separate, audited step. */
+/** Admin-owned group. Verification is a separate, audited step. */
 export async function createLocationGroup(input: { name: string; address: string }, actor: string, requestId: string) {
   const name = input.name.trim(), address = input.address.trim();
   if (!name || address.length < 5) throw new PortfolioError("Enter a group name and address.", 400);
@@ -234,7 +234,7 @@ export async function verifyLocationGroup(groupId: string, actor: string, reason
   });
 }
 
-/** FR-A2.12: counts are derived from rows, never stored. */
+/** Counts are derived from rows, never stored. */
 export async function portfolioOverview(customerId: string) {
   const units = await db.select({
     id: properties.id, address: properties.address, buildingLabel: properties.buildingLabel, unitLabel: properties.unitLabel,

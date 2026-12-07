@@ -979,7 +979,7 @@ export async function completeResidentialBooking(
             stripeCustomerId,
             portalAccessEnabled: true,
             updatedAt: new Date(),
-            // 3B M1 (FR-A2.3): a draft/invited account becomes active on its first paid booking.
+            // A draft/invited account becomes active on its first paid booking.
             ...activateOnPaidBooking,
           },
         })

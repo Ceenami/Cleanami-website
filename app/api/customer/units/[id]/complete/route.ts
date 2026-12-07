@@ -6,7 +6,7 @@ import { NO_STORE, portfolioErrorResponse } from "@/lib/services/portfolio/http"
 
 type Context = { params: Promise<{ id: string }> };
 
-/** FR-A2.9 step 2: the public completion, bound to this unit and this account. */
+/** The public completion, bound to this unit and this account. */
 export async function POST(request: NextRequest, { params }: Context) {
   const auth = await getCustomerAuth();
   if (!auth.customerId) return NextResponse.json({ error: auth.error ?? "Unauthorized" }, { status: customerAuthErrorStatus(auth.error), headers: NO_STORE });

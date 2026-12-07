@@ -10,7 +10,7 @@ type ScheduledJob = {
 };
 /**
  * Operational warnings, not authorization. Includes only physical working roles.
- * `planned` holds `cleanerId:jobId` for every stored same-building window (M4): two jobs that
+ * `planned` holds `cleanerId:jobId` for every stored same-building window: two jobs that
  * both carry the cleaner's planned windows were verified by the database as a valid sequence
  * (one building, >= 10 minutes apart, inside the 9-hour cap), so they raise no warning.
  */

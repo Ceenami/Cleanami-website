@@ -81,7 +81,7 @@ export async function recalculateJobStaffing(options?: {
         petsAllowed: property.petsAllowed,
       },
       checkInTime,
-      // Keep the job's own drain due-ness: recalculation is not a re-scheduling (M3).
+      // Keep the job's own drain due-ness: recalculation is not a re-scheduling.
       drainDue: (row.addonsSnapshot as { hotTubServiceLevel?: string } | null)?.hotTubServiceLevel === "deep_clean",
       existingSnapshot: row.addonsSnapshot as Record<string, unknown> | null,
       hotTubTimeAdditions,

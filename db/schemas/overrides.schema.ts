@@ -5,7 +5,7 @@ import { cleaners } from "./cleaners.schema";
 import { users } from "./users.schema";
 
 /**
- * 0081 (3B M3, PRD §8.9). Price overrides. Append-only except one revoke; the SQL
+ * 0081. Price overrides. Append-only except one revoke; the SQL
  * guard `guard_price_override` enforces rental-only, "price is locked", promo vs
  * job_total, legacy coexistence and the cutover rules, and `audit_money_override`
  * writes `admin_audit_log` for every create/revoke. Partial unique indexes (live rows)
@@ -33,7 +33,7 @@ export const priceOverrides = pgTable("price_overrides", {
   revokeRequestId: text("revoke_request_id").unique(),
 }, (t) => [index("price_overrides_property").on(t.propertyId, t.createdAt)]);
 
-/** 0081. Cleaner pay overrides, authorized separately from price (B-D15). */
+/** 0081. Cleaner pay overrides, authorized separately from price. */
 export const payOverrides = pgTable("pay_overrides", {
   id: uuid("id").primaryKey().defaultRandom(),
   scope: text("scope", { enum: ["property", "job"] }).notNull(),

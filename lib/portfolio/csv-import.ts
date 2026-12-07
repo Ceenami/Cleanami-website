@@ -4,12 +4,12 @@ import { unitFactsSchema, unitLabelsSchema } from "@/lib/services/portfolio/sche
 import { normalizeCalendarUrl, publicCalendarUrl } from "@/lib/calendar/url";
 
 /**
- * Phase 3B M5 CSV unit import, pure part (PRD §8.3 FR-A3.1-A3.5; client D01.2b, N-A4).
+ * CSV unit import, pure part (client D01.2b, N-A4).
  * Parses and validates a unit file, then classifies each row against the customer's
  * existing units as create / update / unchanged / error / duplicate. No DB, no network:
  * the server service supplies the existing units and runs the calendar-link checks.
  *
- * Rules (M5 defaults, plans/phase3b-m5-traceability.md):
+ * Rules:
  * - Every row needs `external_unit_id` or `unit_label`, so a re-import finds the unit again.
  * - A blank cell means "not given": a new unit leaves it missing (needs details); an
  *   existing unit keeps its value. Import never clears a value.
@@ -18,7 +18,7 @@ import { normalizeCalendarUrl, publicCalendarUrl } from "@/lib/calendar/url";
  * - A live unit's facts and address are never changed here (its page propagates changes
  *   to scheduled cleans); labels, a first unit ID and the multi-platform flag may be.
  * - Import never activates, never charges and never deletes; units missing from the
- *   file are only reported (FR-A3.5).
+ *   file are only reported.
  */
 
 export const CSV_MAX_BYTES = 1_000_000;
@@ -27,7 +27,7 @@ export const COMMIT_CHUNK_ROWS = 25;
 export const FEED_CHECK_CHUNK = 3;
 
 type Kind = "label" | "address" | "int" | "number" | "bool" | "enum" | "time" | "url" | "text";
-/** Column → request field. The template, the parser and the validator all read this list (AC-21). */
+/** Column → request field. The template, the parser and the validator all read this list. */
 export const CSV_COLUMNS = [
   { column: "external_unit_id", field: "externalUnitId", kind: "label" },
   { column: "building_label", field: "buildingLabel", kind: "label" },
@@ -60,7 +60,7 @@ const LABEL_FIELDS = new Set<CsvField>(["externalUnitId", "buildingLabel", "unit
 /** Never written to results, audit or logs (credentials, customer notes, the feed's secret token). */
 export const PRIVATE_COLUMNS: readonly CsvColumn[] = ["ical_url", "entry_instructions", "parking_instructions", "special_instructions"];
 
-/** The row schema is the admin unit-create schema (FR-A3.2) plus the import-only columns. */
+/** The row schema is the admin unit-create schema plus the import-only columns. */
 export const csvRowSchema = unitFactsSchema.merge(unitLabelsSchema).extend({
   address: z.string().trim().min(5).max(300).optional(),
   multiPlatformListing: z.boolean().optional(),
@@ -204,7 +204,7 @@ export type RowPlan = {
   /** Columns that will be written (create: every given column; update: changed ones). */
   changes: CsvColumn[];
   messages: string[];
-  /** A new calendar link: fetched and checked before commit (FR-A3.6, AC-25). */
+  /** A new calendar link: fetched and checked before commit. */
   feedCheck: boolean;
 };
 
@@ -232,7 +232,7 @@ function describe(u: ExistingUnit) {
 }
 
 /**
- * FR-A3.3: classify every row. Pure; `existing` is this customer's units including
+ * Classify every row. Pure; `existing` is this customer's units including
  * archived ones (unit IDs stay unique across archive), `feedOwners` every live unit
  * of any customer that already has a calendar link.
  */
@@ -326,7 +326,7 @@ export function safeCell(value: unknown): string {
 export type ResultRow = RowPlan & { applied?: "created" | "updated" | "unchanged" | "skipped" | "failed"; setupStatus?: string | null;
   feed?: { ok: boolean; message: string } | null };
 
-/** FR-A3.5: downloadable results. Never includes PRIVATE_COLUMNS. */
+/** Downloadable results. Never includes PRIVATE_COLUMNS. */
 export function resultsCsv(rows: ResultRow[], notInFile: { propertyId: string; label: string }[]): string {
   const data = rows.map((r) => [r.row, r.outcome, r.applied ?? "", r.externalUnitId, r.buildingLabel, r.unitLabel, r.address,
     r.setupStatus ?? "", r.propertyId ?? "", r.changes.join(" "), [...r.messages, ...(r.feed && !r.feed.ok ? [r.feed.message] : [])].join(" ")].map(safeCell));

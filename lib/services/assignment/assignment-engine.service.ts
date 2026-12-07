@@ -412,7 +412,7 @@ export async function assignJob(job: {
 
       for (const member of team) {
         const isLaundryLead = laundryLead?.cleanerId === member.cleanerId;
-        // Same-building day (PRD §8.7 A7): store the planned windows the guards verify.
+        // Same-building day: store the planned windows the guards verify.
         if (team.length === 1)
           await prepareSameBuildingAssignment(tx, {
             cleanerId: member.cleanerId,
@@ -530,7 +530,7 @@ export async function runAssignmentEngine(): Promise<AssignmentSummary> {
   };
 
   const unassigned = await db.query.jobs.findMany({
-    // 3B M1 (N-Q09): an archived unit's remaining jobs wait for an admin decision;
+    // N-Q09: an archived unit's remaining jobs wait for an admin decision;
     // the engine never offers them. Only active units are staffed.
     where: and(eq(jobs.status, "unassigned"), gt(jobs.checkInTime, new Date()),
       sql`(${jobs.propertyId} is null or exists (select 1 from properties p where p.id = ${jobs.propertyId} and p.setup_status = 'active'))`),

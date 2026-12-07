@@ -10,7 +10,7 @@ type Row = Record<string, unknown>;
 const list = (r: unknown) => (Array.isArray(r) ? r : (r as { rows?: unknown[] }).rows ?? []) as Row[];
 
 /**
- * 3B M3 FR-A10.4: a unit that sells a periodic drain and has no drain completed
+ * A unit that sells a periodic drain and has no drain completed
  * or scheduled by anchor + cadence + 14 days is flagged (`drain_overdue_since`,
  * 0082) and the admins get ONE alert on the transition. A drain scheduled after
  * the deadline does not clear it (the drain is still owed); the flag clears when a

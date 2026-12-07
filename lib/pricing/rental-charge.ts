@@ -37,7 +37,7 @@ const lineSchema = z.object({
   overrideId: z.string().uuid().nullable(),
 }).strict();
 
-/** 3B M3 (FR-A9.3). Written only when an override applied or the total is $0; a
+/** Written only when an override applied or the total is $0; a
  * superset of v1, so every v1 reader keeps working. Mirrors SQL
  * `rental_charge_v2_reconciles` (0081), which also guards the column. */
 const chargeV2Schema = z.object({
@@ -142,8 +142,8 @@ export function buildRentalCharge(
   })!;
 }
 
-/** v2 receipt from an `overrides`-mode resolution (FR-A9.3). $0 = waived: no charge,
- * no PaymentIntent (FR-A9.4). Engine and legacy modes keep `buildRentalCharge` (v1). */
+/** v2 receipt from an `overrides`-mode resolution. $0 = waived: no charge,
+ * no PaymentIntent. Engine and legacy modes keep `buildRentalCharge` (v1). */
 export function buildRentalChargeV2(resolved: ResolvedPrice, skippedPayment: boolean): RentalChargeV2 {
   if (resolved.mode !== "overrides") throw new RentalPricingError("Only an override price uses the v2 receipt");
   const charge = resolved.waived || skippedPayment ? 0 : resolved.amountCents;
@@ -159,7 +159,7 @@ export function buildRentalChargeV2(resolved: ResolvedPrice, skippedPayment: boo
 }
 
 /** True when the frozen receipt collects nothing (owner/VIP skip or a $0 override):
- * no PaymentIntent, no provider operation (FR-A9.4, INV-04). */
+ * no PaymentIntent, no provider operation. */
 export function chargeCollectsNothing(charge: RentalCharge): boolean {
   return charge.skippedPayment || (charge.version === "rental-charge-v2" && charge.waived) || charge.chargeAmountCents === 0;
 }

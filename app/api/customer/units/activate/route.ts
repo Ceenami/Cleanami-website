@@ -4,7 +4,7 @@ import { customerAuthErrorStatus, getCustomerAuth } from "@/lib/customer-auth";
 import { activateLaterUnits } from "@/lib/services/portfolio/activation.service";
 import { NO_STORE, portfolioErrorResponse, requestIdSchema } from "@/lib/services/portfolio/http";
 
-/** FR-A2.10: later units, saved card, no payment now; one consent for the list. */
+/** Later units, saved card, no payment now; one consent for the list. */
 const body = z.object({
   units: z.array(z.object({ propertyId: z.string().uuid(), subscriptionMonths: z.number().int().min(1).max(6) }).strict()).min(1).max(50),
   accepted: z.literal(true),

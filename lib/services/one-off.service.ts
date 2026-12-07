@@ -170,7 +170,7 @@ async function priceOneOffCents(
   }
   if (scope?.purpose)
     return { ok: false, error: "Move-In and Move-Out cleans require a residential booking." };
-  // 3B M3 (M3-Q8, M3-Q10): the shared rental price source. An extra clean is
+  // The shared rental price source. An extra clean is
   // charged up front at booking, so it is priced on the booking day (the same day
   // the book page shows), with this unit's live overrides; no drain.
   const quote = await priceRentalQuote({ property, months: 1 });
@@ -558,7 +558,7 @@ export async function bookOneOffClean(
             petsAllowed: property.petsAllowed,
           },
           checkInTime: arrival,
-          // Extra cleans never carry the periodic drain (unchanged; M3-Q8).
+          // Extra cleans never carry the periodic drain (unchanged).
           drainDue: false,
           hotTubTimeAdditions,
         });

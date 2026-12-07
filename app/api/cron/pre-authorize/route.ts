@@ -29,8 +29,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: SERVICE_UNAVAILABLE }, { status: 503 });
   }
 
-  // 3B M2: calendar removals are handled only by the sync reconcile pass
-  // (cancel-not-delete, reviews). Pre-authorize no longer runs detection (T-08).
+  // Calendar removals are handled only by the sync reconcile pass
+  // (cancel-not-delete, reviews). Pre-authorize no longer runs detection.
 
   const now = new Date();
   const tomorrowStart = new Date(now);
@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
           isNull(jobs.paymentStatus),
           ne(jobs.status, "canceled"),
           eq(subscriptions.status, "active"),
-          // FR-A5.3: a clean under calendar review is never pre-authorized.
+          // A clean under calendar review is never pre-authorized.
           sql`not exists (select 1 from calendar_discrepancies d where d.job_id = ${jobs.id} and d.state in ('open','keep_requested','remove_requested'))`
         )
       );
@@ -116,8 +116,8 @@ export async function POST(req: NextRequest) {
         if (await prepareFinancialJob(job.jobId)) return { jobId: job.jobId, status: "financial_contract_frozen_collection_after_evidence" };
         let charge = readRentalCharge(job.rentalCharge);
         if (!charge) {
-          // 3B M3: one price source (engine, legacy column, or override rows) for
-          // preview, freeze and the Stripe amount (INV-01).
+          // One price source (engine, legacy column, or override rows) for
+          // preview, freeze and the Stripe amount.
           const freshJob = await db.query.jobs.findFirst({
             where: eq(jobs.id, job.jobId), columns: { promoCodeId: true },
           });
@@ -133,7 +133,7 @@ export async function POST(req: NextRequest) {
           // Read the current promo once, then freeze both its original amount
           // and final provider amount before authorizing. Term discounts are
           // already inside perCleanCents; the due drain is added afterward.
-          // A $0 or whole-job override never takes a promo (FR-A9.2, FR-A9.4).
+          // A $0 or whole-job override never takes a promo.
           if (promoAllowed(candidate)) {
             if (freshJob?.promoCodeId) {
               const { evaluation } = await resolvePromoCodeById(
@@ -158,7 +158,7 @@ export async function POST(req: NextRequest) {
         const promoToRecord = charge.promo;
 
         if (chargeCollectsNothing(charge)) {
-          // Owner/VIP skip, or a $0 override (FR-A9.4): no PaymentIntent is created.
+          // Owner/VIP skip, or a $0 override: no PaymentIntent is created.
           const waived = !charge.skippedPayment;
           const skipped = await db.transaction(async (tx) => {
             const [current] = await tx.select().from(jobs)

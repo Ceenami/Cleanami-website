@@ -3,7 +3,7 @@ import { properties } from "./properties.schema";
 import { jobs } from "./jobs.schema";
 
 /**
- * 0078 (3B M2). One active feed per unit (partial unique `calendar_feeds_one_active`).
+ * 0078. One active feed per unit (partial unique `calendar_feeds_one_active`).
  * `properties.ical_url` mirrors the active feed's URL; write feeds only through
  * `lib/services/calendar/feeds.service.ts`.
  */
@@ -45,7 +45,7 @@ export const calendarFeedEvents = pgTable("calendar_feed_events", {
 /**
  * 0078. A calendar job's reservation identity and the customer's "Keep" pin. The
  * row is created by trigger `link_calendar_job` with the job; `raw_key` changes
- * only when a replacement feed is re-matched (FR-A5.2).
+ * only when a replacement feed is re-matched.
  */
 export const calendarJobLinks = pgTable("calendar_job_links", {
   jobId: uuid("job_id").primaryKey().references(() => jobs.id, { onDelete: "cascade" }),
@@ -58,7 +58,7 @@ export const calendarJobLinks = pgTable("calendar_job_links", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [index("calendar_job_links_property_key").on(t.propertyId, t.rawKey)]);
 
-/** 0079. Append-only record of a feed replacement (FR-A5.1). */
+/** 0079. Append-only record of a feed replacement. */
 export const calendarFeedChanges = pgTable("calendar_feed_changes", {
   id: uuid("id").primaryKey().defaultRandom(),
   propertyId: uuid("property_id").notNull().references(() => properties.id),
@@ -73,10 +73,10 @@ export const calendarFeedChanges = pgTable("calendar_feed_changes", {
 
 export const DISCREPANCY_KINDS = ["missing_from_new_feed", "ambiguous_match", "missing_assigned", "date_changed_issued"] as const;
 export const DISCREPANCY_STATES = ["open", "keep_requested", "remove_requested", "resolved_kept", "resolved_removed", "resolved_rematched"] as const;
-/** States that hold a job under review (FR-A5.3). Partial unique index on these. */
+/** States that hold a job under review. Partial unique index on these. */
 export const UNRESOLVED_DISCREPANCY_STATES = ["open", "keep_requested", "remove_requested"] as const;
 
-/** 0079. Calendar Discrepancy — Review Required (FR-A5.2-A5.5). Guarded transitions. */
+/** 0079. Calendar Discrepancy — Review Required. Guarded transitions. */
 export const calendarDiscrepancies = pgTable("calendar_discrepancies", {
   id: uuid("id").primaryKey().defaultRandom(),
   propertyId: uuid("property_id").notNull().references(() => properties.id),

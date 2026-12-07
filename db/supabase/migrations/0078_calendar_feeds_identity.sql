@@ -1,19 +1,18 @@
--- 0078: Calendar feeds, feed event snapshot and job calendar identity
--- (Phase 3B M2; PRD v1.2 §7, §8.4).
+-- 0078: Calendar feeds, feed event snapshot and job calendar identity.
 --
 -- OWNER-APPLIED ONLY. Rehearse on TEST first (dry run, apply, verify, rollback,
 -- re-apply), then production. Never `drizzle-kit push`.
 -- Safe to run twice: every step is IF NOT EXISTS or ON CONFLICT DO NOTHING.
--- Rollback: db/supabase/rollbacks/0078_rollback.sql (refuses once 3B data exists).
+-- Rollback: db/supabase/rollbacks/0078_rollback.sql (refuses once data exists).
 --
 -- No existing row of `jobs` is updated: ~15 row triggers (including deferred team
 -- guards) fire on every jobs UPDATE, so identity lives in its own table instead of
--- new jobs columns (as-built difference from PRD §7, recorded in the PRD):
+-- new jobs columns:
 --   * calendar_job_links holds each calendar job's reservation identity (raw UID,
 --     plus RECURRENCE-ID when present), its feed and the customer's "Keep" pin.
 --     jobs.calendar_event_uid stays frozen (issued-job guard) and keeps the legacy
 --     composite `${uid}_${startISO}`; the link's raw_key can be re-matched to a new
---     feed's UID (FR-A5.2), which the frozen column cannot.
+--     feed's UID, which the frozen column cannot.
 --   * "Under review" is derived from an unresolved calendar_discrepancies row (0079);
 --     there is no second copy on jobs to drift.
 -- Behaviour for existing data: every property with a calendar URL gets one active
@@ -21,7 +20,7 @@
 -- sync detects its source; every existing calendar job (job_source 'ical') gets a link
 -- whose raw_key is its composite UID without the `_<ISO>` suffix.
 --
--- Client sources: N-B1, N-B2, N-B5, D01.4a-c, S23 §02 (PRD App. A).
+-- Client sources: N-B1, N-B2, N-B5, D01.4a-c, S23 §02.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
@@ -29,12 +28,12 @@ DO $$ BEGIN
   IF to_regclass('public.admin_audit_log') IS NULL THEN RAISE EXCEPTION 'Apply 0076 before 0078'; END IF;
 END $$;
 
--- 1. Multi-platform listing (B-D9, M2-Q1): an admin switch that forces create-all,
+-- 1. Multi-platform listing: an admin switch that forces create-all,
 -- because a listing on two platforms shows the other platform's bookings as blocks.
 ALTER TABLE public.properties
   ADD COLUMN IF NOT EXISTS multi_platform_listing boolean NOT NULL DEFAULT false;
 
--- 2. Feeds (FR 8.4, N-B1 "One authoritative ... feed per unit"). properties.ical_url
+-- 2. Feeds (N-B1 "One authoritative ... feed per unit"). properties.ical_url
 -- stays as the mirror of the active feed's URL for existing readers.
 CREATE TABLE IF NOT EXISTS public.calendar_feeds (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -63,8 +62,8 @@ CREATE INDEX IF NOT EXISTS calendar_feeds_active_url ON public.calendar_feeds (n
 ALTER TABLE public.calendar_feeds ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.calendar_feeds FROM PUBLIC, anon, authenticated;
 
--- 3. Latest successful snapshot of each feed (FR 8.4.2, FR-A5.1). No SUMMARY or
--- DESCRIPTION column: Vrbo summaries carry guest names (IC-32). start_day/end_day
+-- 3. Latest successful snapshot of each feed. No SUMMARY or
+-- DESCRIPTION column: Vrbo summaries carry guest names. start_day/end_day
 -- keep the nominal dates of all-day events, which the Eastern clean day needs.
 CREATE TABLE IF NOT EXISTS public.calendar_feed_events (
   feed_id uuid NOT NULL REFERENCES public.calendar_feeds(id) ON DELETE CASCADE,
@@ -84,7 +83,7 @@ CREATE TABLE IF NOT EXISTS public.calendar_feed_events (
 ALTER TABLE public.calendar_feed_events ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.calendar_feed_events FROM PUBLIC, anon, authenticated;
 
--- 4. Job calendar identity and pin (FR 8.4.1, FR-A5.5/A5.6).
+-- 4. Job calendar identity and pin.
 CREATE TABLE IF NOT EXISTS public.calendar_job_links (
   job_id uuid PRIMARY KEY REFERENCES public.jobs(id) ON DELETE CASCADE,
   property_id uuid NOT NULL REFERENCES public.properties(id),
@@ -102,10 +101,10 @@ REVOKE ALL ON public.calendar_job_links FROM PUBLIC, anon, authenticated;
 
 -- Every calendar job gets its link in the same transaction as its insert, whatever
 -- path created it. The raw key is the composite without its `_<ISO>` suffix and, for
--- jobs created from 3B on, without the `~<property id>` that keeps the globally unique
--- column distinct when two units' feeds share a UID (IC-16). Mirrors rawKeyFromComposite().
+-- jobs created by the calendar reconcile pass, without the `~<property id>` that keeps the globally unique
+-- column distinct when two units' feeds share a UID. Mirrors rawKeyFromComposite().
 -- Only job_source 'ical': jobs.calendar_event_uid is NOT NULL, so manual, one-off and
--- residential jobs carry synthetic UIDs that must never be read as reservations (T-08).
+-- residential jobs carry synthetic UIDs that must never be read as reservations.
 CREATE OR REPLACE FUNCTION public.link_calendar_job() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 BEGIN

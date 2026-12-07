@@ -1,7 +1,7 @@
 import { toEasternDateString } from "@/lib/time/eastern";
 
 /**
- * Same-building sequential day planner (PRD FR3.2).
+ * Same-building sequential day planner.
  *
  * Answers one question: can ONE cleaner (or one team moving together) work
  * these units back to back on one day, meeting every guest deadline, inside
@@ -18,15 +18,15 @@ import { toEasternDateString } from "@/lib/time/eastern";
  *   (the job's `checkOutTime`).
  *
  * Every number the client has not confirmed is a setting, not a constant:
- * the between-unit transition (10 min in the PRD), the daily cap (9 h), a
- * separate deadline safety buffer (question 5) and how a team's elapsed time
- * relates to the stored per-cleaner hours (question 6 / decision D6).
+ * the between-unit transition (10 min by default), the daily cap (9 h), a
+ * separate deadline safety buffer and how a team's elapsed time
+ * relates to the stored per-cleaner hours.
  */
 
 export type TeamElapsedRule =
   /** Elapsed time = stored hours per cleaner. Today's SQL assumption. */
   | "per_cleaner_hours"
-  /** Elapsed time = stored hours ÷ team size. Pending client answer (D6). */
+  /** Elapsed time = stored hours ÷ team size. Pending client answer. */
   | "split_across_team";
 
 export type DailyCapMeasure =

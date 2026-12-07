@@ -11,7 +11,7 @@ type Unit = {
 const money = (c: number | null | undefined) => (c == null ? "—" : `${c < 0 ? "−" : ""}$${(Math.abs(c) / 100).toFixed(2)}`);
 
 /**
- * 3B M3 FR-A9.5: units still on the old all-in custom price, with what the new
+ * Units still on the old all-in custom price, with what the new
  * base-only rule would charge. Owner (2 Dec): no existing customer's price changes
  * until the client confirms in writing; accepting needs a Super Admin and that
  * confirmation reference (both enforced in SQL), effective at least 7 days out.

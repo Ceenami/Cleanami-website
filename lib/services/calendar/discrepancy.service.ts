@@ -16,9 +16,9 @@ import { moveCalendarJob } from "./move";
 import type { Schedule } from "@/lib/calendar/events";
 
 /**
- * Phase 3B M2, PRD §8.5 (N-B3, N-B4, N-T3, D01.5a-c). A discrepancy holds one job
+ * Calendar discrepancies (N-B3, N-B4, N-T3, D01.5a-c). A discrepancy holds one job
  * under review: pre-authorize, automatic cancellation and calendar sync leave it
- * alone (FR-A5.3) until the customer keeps it, an admin removes it through the
+ * alone until the customer keeps it, an admin removes it through the
  * existing cancellation policy, or an admin re-matches it to a new event.
  */
 export type DiscrepancyKind = "missing_from_new_feed" | "ambiguous_match" | "missing_assigned" | "date_changed_issued";
@@ -64,7 +64,7 @@ type PendingRow = { id: string; kind: DiscrepancyKind; job_id: string; check_in_
   customer_email: string | null; customer_name: string | null; address: string; unit_label: string | null };
 
 /**
- * FR-A5.4: admin bell + email, the customer's email listing units and dates, and an
+ * Admin bell + email, the customer's email listing units and dates, and an
  * "under review" notice to each assigned or offered cleaner. Rows are claimed first
  * (notified_at), so a retry or a concurrent run never sends twice; delivery is
  * best-effort and never undoes the review.
@@ -113,7 +113,7 @@ async function jobCleaners(jobId: string): Promise<string[]> {
   return list.map((r) => r.cleaner_id);
 }
 
-/** M2-Q6: one admin alert at T-72 h and one at T-24 h while a clean is still under review. */
+/** One admin alert at T-72 h and one at T-24 h while a clean is still under review. */
 export async function alertUpcomingDiscrepancies(now = new Date()) {
   let sent = 0;
   for (const [hours, column] of [[72, "alerted_72h_at"], [24, "alerted_24h_at"]] as const) {
@@ -142,7 +142,7 @@ export type DiscrepancyView = {
   propertyId: string; unit: string; buildingLabel: string | null; pinned: boolean; customerName?: string;
 };
 
-/** Admin: every property. Customer: only their own (RP-11); no other customer's names. */
+/** Admin: every property. Customer: only their own; no other customer's names. */
 export async function listDiscrepancies(scope: { customerId: string } | { admin: true }): Promise<DiscrepancyView[]> {
   const customerId = "customerId" in scope ? scope.customerId : null;
   const list = rows<Record<string, unknown>>(await db.execute(sql`
@@ -186,7 +186,7 @@ async function lockDiscrepancy(tx: Writer, id: string, actor: Actor): Promise<Lo
 }
 
 /**
- * FR-A5.5 Keep: the clean stays on its date, is pinned against later syncs, and the
+ * Keep: the clean stays on its date, is pinned against later syncs, and the
  * review is resolved. No money effect; an admin can unpin.
  */
 export async function keepDiscrepancy(id: string, actor: Actor, requestId: string) {
@@ -208,7 +208,7 @@ export async function keepDiscrepancy(id: string, actor: Actor, requestId: strin
 
 /**
  * What removing the clean would cost under the existing policy, shown before the
- * customer confirms (FR-A5.5). Read-only: no finance row is created here.
+ * customer confirms. Read-only: no finance row is created here.
  */
 export async function removalTerms(id: string, actor: Actor) {
   const d = await db.transaction((tx) => lockDiscrepancy(tx, id, actor));
@@ -227,7 +227,7 @@ export async function removalTerms(id: string, actor: Actor) {
     : "No cancellation fee applies." };
 }
 
-/** FR-A5.5 Remove (customer): asks CleanNami to cancel; an admin confirms. */
+/** Remove (customer): asks CleanNami to cancel; an admin confirms. */
 export async function requestRemoval(id: string, actor: Actor, requestId: string) {
   const result = await db.transaction(async (tx) => {
     await lockRequest(tx, requestId);
@@ -251,7 +251,7 @@ export async function requestRemoval(id: string, actor: Actor, requestId: string
 /**
  * Admin confirms a removal: the existing cancellation path applies its normal policy
  * (a customer-requested removal is a customer cancellation), then every assigned or
- * offered cleaner is told (FR-A5.5 v1.1; the existing path notifies only the customer).
+ * offered cleaner is told (the existing path notifies only the customer).
  */
 export async function confirmRemoval(id: string, adminId: string, reason: string, requestId: string) {
   const d = await db.transaction(async (tx) => {
@@ -316,7 +316,7 @@ export async function reopenDiscrepancy(id: string, adminId: string, reason: str
   });
 }
 
-/** FR-A5.6: unpin is an audited admin action; the next sync treats the job normally. */
+/** Unpin is an audited admin action; the next sync treats the job normally. */
 export async function unpinJob(jobId: string, adminId: string, reason: string, requestId: string) {
   return db.transaction(async (tx) => {
     await lockRequest(tx, requestId);

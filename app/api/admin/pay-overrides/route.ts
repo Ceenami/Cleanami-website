@@ -16,7 +16,7 @@ const bodySchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("create"), ...fields, requestId: requestIdSchema }).strict(),
 ]);
 
-/** FR-A9.6: a unit's cleaner pay overrides (history included). */
+/** A unit's cleaner pay overrides (history included). */
 export async function GET(request: NextRequest) {
   const auth = await getAdminAuth(request);
   if (!auth.isAdmin || !auth.actorId) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });

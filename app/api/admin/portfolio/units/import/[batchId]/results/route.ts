@@ -4,7 +4,7 @@ import { importResultsCsv } from "@/lib/services/portfolio/csv-import.service";
 import { NO_STORE, portfolioErrorResponse } from "@/lib/services/portfolio/http";
 import { uuidSchema } from "@/lib/services/calendar/http";
 
-/** FR-A3.5: results as CSV, with no credential columns. */
+/** Results as CSV, with no credential columns. */
 export async function GET(request: NextRequest, { params }: { params: Promise<{ batchId: string }> }) {
   const auth = await getAdminAuth(request);
   if (!auth.isAdmin) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });

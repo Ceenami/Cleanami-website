@@ -6,7 +6,7 @@ import { NO_STORE, calendarErrorResponse, unitActor } from "@/lib/services/calen
 type Context = { params: Promise<{ id: string }> };
 
 /**
- * §8.4.9: validates the calendar and shows what attaching or replacing it would do
+ * Validates the calendar and shows what attaching or replacing it would do
  * (source, events, cleans to create, blocks skipped, cancelled ignored, and the
  * reconciliation of upcoming cleans). Read-only; returns the token to confirm with.
  */

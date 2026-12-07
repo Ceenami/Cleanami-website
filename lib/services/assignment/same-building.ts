@@ -14,7 +14,7 @@ import {
 } from "@/lib/scheduling/same-building-rule";
 
 /**
- * Same-building sequential dispatch (PRD v1.2 §8.7 A7): plans one cleaner's Eastern day when it
+ * Same-building sequential dispatch: plans one cleaner's Eastern day when it
  * holds more than one rental unit in one verified, dispatch-enabled building.
  *
  * The facts come from the database (`same_building_day_facts`), the same reader the guards use,
@@ -58,7 +58,7 @@ let available = false;
 let checkedAt = 0;
 /**
  * True once migration 0080 is present (a yes is cached for good; a no for one minute). Not a
- * release switch (DEC-026): it only keeps code deployed ahead of the migration on today's rules.
+ * release switch: it only keeps code deployed ahead of the migration on today's rules.
  */
 export async function sameBuildingReady(exec: Executor = db): Promise<boolean> {
   return migrationApplied(exec);
