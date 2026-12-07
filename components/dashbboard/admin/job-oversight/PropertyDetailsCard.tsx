@@ -61,7 +61,7 @@ export function PropertyDetailsCard({
         <div className="flex justify-between">
           <span className="text-gray-600">Laundry:</span>
           <span className="font-medium text-gray-900 capitalize">
-            {property.laundryType.replace('_', ' ')}
+            {property.laundryType?.replace('_', ' ') ?? 'Not set'}
           </span>
         </div>
       </div>

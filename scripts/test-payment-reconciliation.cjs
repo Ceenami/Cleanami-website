@@ -1,7 +1,7 @@
 // Actual cancellation/webhook services and PostgreSQL; all providers controlled.
 const assert=require('node:assert/strict'),crypto=require('node:crypto');
 exports.verify=async function(h){
- const {db,pg,schema,orm,load,emptyImports,pure,seed,stored,pricing,rules,freeze,charge,refusal,pay,promo,authorization,verifyPayment}=h;
+ const {db,pg,schema,orm,load,emptyImports,pure,seed,stored,pricing,rules,freeze,charge,refusal,pay,promo,authorization,verifyPayment,priceSource}=h;
  const {getTableConfig,PgDialect}=require('drizzle-orm/pg-core'),dialect=new PgDialect();
  for(const table of [schema.payouts,schema.processedStripeEvents]){
   const t=getTableConfig(table);
@@ -49,7 +49,7 @@ exports.verify=async function(h){
    './job-execution-contract':{getExecutionContract:async()=>null},'./payment/execution-cancellation':{cancelExecutionJob:async()=>{throw Error('legacy fixture entered issued cancellation');}},
    '@/lib/booking/condition-review':pure('lib/booking/condition-review.ts'),
    '@/lib/cancellation/rules':cancellationRules,'@/lib/billing/customer-billing':billing,'@/lib/env/messages':{SERVICE_UNAVAILABLE:{stripe:'disabled'}},
-   '@/lib/pricing/recurring-pricing-input':pure('lib/pricing/recurring-pricing-input.ts'),'@/lib/services/pricing.service':pricing(config),
+   '@/lib/pricing/recurring-pricing-input':pure('lib/pricing/recurring-pricing-input.ts'),'@/lib/services/pricing.service':pricing(config),'@/lib/services/pricing/rental-price.service':priceSource(pricing(config)),
    '@/lib/stripe/get-stripe':{getStripe:()=>p.stripe},'@/lib/services/payment/void-charge':voider,'@/lib/pricing/cleaner-pay':pay,
    '@/lib/pricing/residential-v2/contracts':snapshots,'@/lib/jobs/job-notes':pure('lib/jobs/job-notes.ts'),'@/lib/services/email.service':{sendCancellationEmail:async()=>{}},
    './payment/verify-settled-payment':verifyPayment,'./payment/rental-authorization':authorization,'./payment/freeze-rental-charge':{freezeRentalCharge:freeze},

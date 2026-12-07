@@ -17,6 +17,13 @@ export const customers = pgTable(
     portalAccessEnabled: boolean("portal_access_enabled").default(false).notNull(),
     // Set by the data-retention job when PII is anonymized (financial rows kept).
     anonymizedAt: timestamp("anonymized_at"),
+    /** 0076. Existing customers are 'active'; admin-created accounts start 'draft'. */
+    accountStatus: text("account_status", { enum: ["draft", "invited", "active", "suspended"] }).default("active").notNull(),
+    invitedAt: timestamp("invited_at", { withTimezone: true }),
+    invitedBy: text("invited_by"),
+    activatedAt: timestamp("activated_at", { withTimezone: true }),
+    suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+    suspendedReason: text("suspended_reason"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },

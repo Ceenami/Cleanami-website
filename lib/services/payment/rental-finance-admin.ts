@@ -39,7 +39,8 @@ export async function loadJobFinance(jobId: string, customerId?: string) {
   const contract = await financeContract(job.subscriptionId); if (!contract) return null;
   if (customerId && contract.customer_id !== job.property.customerId) throw new RentalFinanceError("Credit ownership requires review");
   const f = await jobFinance(jobId);
-  const e = (await entitlement(contract.entitlement_id))!;
+  // A saved-card contract (later unit) has no prepayment to show.
+  const e = contract.entitlement_id ? (await entitlement(contract.entitlement_id))! : null;
   const operations = rows<FinanceOperation>(await db.execute(sql`select * from rental_financial_operations where job_id=${jobId}::uuid order by created_at`));
   const [reservation] = rows<{ cents: number; state: string }>(await db.execute(sql`select cents,state from prepaid_reservations where job_id=${jobId}::uuid`));
   const payouts = rows<{ status: string; cents: number }>(await db.execute(sql`select status::text,round(amount*100)::int cents from payouts where job_id=${jobId}::uuid order by created_at`));
@@ -48,7 +49,7 @@ export async function loadJobFinance(jobId: string, customerId?: string) {
     totalCents: f?.completion_cents ?? null, scheduledCents: f?.quote.chargeAmountCents ?? null,
     creditCents: reservation?.cents ?? 0, creditState: reservation?.state ?? null,
     supplementalCents: f?.completion_cents != null ? f.completion_cents - (reservation?.cents ?? 0) : null,
-    prepayment: (await propertyPrepayment(job.property.id, customerId)).find(p => p.id === e.id) ?? null,
+    prepayment: e ? (await propertyPrepayment(job.property.id, customerId)).find(p => p.id === e.id) ?? null : null,
     operations: operations.map(o => ({ id: o.id, identity: o.identity, kind: o.kind, cents: o.cents, state: o.state,
       ...(customerId ? {} : { providerId: o.provider_id, lastError: o.last_error }) })), payouts,
     ...(customerId ? {} : { audit: rows(await db.execute(sql`select identity,actor,action,reason,details,created_at from rental_finance_audit where job_id=${jobId}::uuid order by created_at`)) }) };

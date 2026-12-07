@@ -1,20 +1,14 @@
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { jobs, properties, subscriptions, customers } from "@/db/schemas";
-import { eq, and, isNull, gte, lt, ne } from "drizzle-orm";
-import { PricingService } from "@/lib/services/pricing.service";
+import { eq, and, isNull, gte, lt, ne, sql } from "drizzle-orm";
 import { getStripe } from "@/lib/stripe/get-stripe";
 import { SERVICE_UNAVAILABLE } from "@/lib/env/messages";
-import { CancellationDetectionService } from "@/lib/services/cancellation-detection/cancellationDetection.service";
 import { sendPaymentFailedEmail } from "@/lib/services/email.service";
 import { assertCronAuth } from "@/lib/auth/cron-auth";
-import { rentalQuoteRefusal } from "@/lib/pricing/rental-quote-refusal";
-import {
-  buildRentalCharge,
-  readRentalCharge,
-  rentalJobPricingInput,
-  RentalPricingError,
-} from "@/lib/pricing/rental-charge";
+import { promoAllowed, readRentalCharge, RentalPricingError } from "@/lib/pricing/rental-charge";
+import { chargeCollectsNothing, priceRentalJob } from "@/lib/services/pricing/rental-price.service";
 import { freezeRentalCharge } from "@/lib/services/payment/freeze-rental-charge";
 import { authorizeRentalCharge } from "@/lib/services/payment/rental-authorization";
 import { SKIPPED_PAYMENT_INTENT_ID } from "@/lib/billing/customer-billing";
@@ -26,8 +20,6 @@ import {
   recordPromoRedemption,
 } from "@/lib/services/promo-code.service";
 
-const pricingService = new PricingService();
-
 export async function POST(req: NextRequest) {
   const unauthorized = assertCronAuth(req);
   if (unauthorized) return unauthorized;
@@ -37,28 +29,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: SERVICE_UNAVAILABLE }, { status: 503 });
   }
 
-  console.log("=== CANCELLATION DETECTION ===");
-  const cancellationService = new CancellationDetectionService(db);
-
-  try {
-    const cancellationResult =
-      await cancellationService.detectCancellationsForAllSubscriptions();
-
-    if (cancellationResult.success) {
-      console.log(
-        `✓ Cancellation detection completed: ${cancellationResult.totalJobsCancelled} jobs cancelled across ${cancellationResult.totalSubscriptions} subscriptions`
-      );
-    } else {
-      console.error(
-        `✗ Cancellation detection failed: ${cancellationResult.message}`
-      );
-    }
-  } catch (cancellationError) {
-    console.error(
-      "Cancellation detection error (continuing with sync):",
-      cancellationError
-    );
-  }
+  // Calendar removals are handled only by the sync reconcile pass
+  // (cancel-not-delete, reviews). Pre-authorize no longer runs detection.
 
   const now = new Date();
   const tomorrowStart = new Date(now);
@@ -107,7 +79,9 @@ export async function POST(req: NextRequest) {
           isNull(jobs.paymentIntentId),
           isNull(jobs.paymentStatus),
           ne(jobs.status, "canceled"),
-          eq(subscriptions.status, "active")
+          eq(subscriptions.status, "active"),
+          // A clean under calendar review is never pre-authorized.
+          sql`not exists (select 1 from calendar_discrepancies d where d.job_id = ${jobs.id} and d.state in ('open','keep_requested','remove_requested'))`
         )
       );
 
@@ -142,23 +116,25 @@ export async function POST(req: NextRequest) {
         if (await prepareFinancialJob(job.jobId)) return { jobId: job.jobId, status: "financial_contract_frozen_collection_after_evidence" };
         let charge = readRentalCharge(job.rentalCharge);
         if (!charge) {
-          const pricingInput = rentalJobPricingInput(
-            job.propertyData, job.subscriptionMonths, job.addonsSnapshot,
-          );
-          const priceDetails = await pricingService.calculatePrice(pricingInput);
-          const refusal = rentalQuoteRefusal(priceDetails, pricingInput);
-          if (refusal) throw new RentalPricingError(refusal);
-          const candidate = buildRentalCharge(priceDetails, job.addonsSnapshot, job.skipPayment === true);
-          let expectedPromoCodeId: string | null = null;
+          // One price source (engine, legacy column, or override rows) for
+          // preview, freeze and the Stripe amount.
+          const freshJob = await db.query.jobs.findFirst({
+            where: eq(jobs.id, job.jobId), columns: { promoCodeId: true },
+          });
+          const priced = await priceRentalJob({
+            property: requireServiceableProperty(job.propertyData), months: job.subscriptionMonths,
+            snapshot: job.addonsSnapshot, jobId: job.jobId, cleanStart: job.checkInTime ?? job.checkOutTime,
+            hasPromo: !!freshJob?.promoCodeId,
+          });
+          if (priced.refusal) throw new RentalPricingError(priced.refusal);
+          const candidate = priced.candidate(job.skipPayment === true);
+          const expectedPromoCodeId: string | null = candidate.skippedPayment ? null : freshJob?.promoCodeId ?? null;
 
           // Read the current promo once, then freeze both its original amount
           // and final provider amount before authorizing. Term discounts are
           // already inside perCleanCents; the due drain is added afterward.
-          if (!candidate.skippedPayment) {
-            const freshJob = await db.query.jobs.findFirst({
-              where: eq(jobs.id, job.jobId), columns: { promoCodeId: true },
-            });
-            expectedPromoCodeId = freshJob?.promoCodeId ?? null;
+          // A $0 or whole-job override never takes a promo.
+          if (promoAllowed(candidate)) {
             if (freshJob?.promoCodeId) {
               const { evaluation } = await resolvePromoCodeById(
                 freshJob.promoCodeId, candidate.amountCents, job.customerEmail,
@@ -181,7 +157,9 @@ export async function POST(req: NextRequest) {
         const chargeAmountCents = charge.chargeAmountCents;
         const promoToRecord = charge.promo;
 
-        if (charge.skippedPayment) {
+        if (chargeCollectsNothing(charge)) {
+          // Owner/VIP skip, or a $0 override: no PaymentIntent is created.
+          const waived = !charge.skippedPayment;
           const skipped = await db.transaction(async (tx) => {
             const [current] = await tx.select().from(jobs)
               .where(eq(jobs.id, job.jobId)).for("update");
@@ -190,12 +168,14 @@ export async function POST(req: NextRequest) {
             await tx.update(jobs).set({
               paymentIntentId: SKIPPED_PAYMENT_INTENT_ID,
               paymentStatus: "authorized",
-              notes: appendJobNote(current.notes, `[System] Payment skipped (Owner/VIP). Value: $${(amountInCents / 100).toFixed(2)}`),
+              notes: appendJobNote(current.notes, waived
+                ? "[System] No charge: the price override for this clean is $0.00 (override_waived)."
+                : `[System] Payment skipped (Owner/VIP). Value: $${(amountInCents / 100).toFixed(2)}`),
             }).where(eq(jobs.id, job.jobId));
             return true;
           });
           if (!skipped) return { jobId: job.jobId, status: "already_processed" };
-          return { jobId: job.jobId, status: "skipped_payment" };
+          return { jobId: job.jobId, status: waived ? "override_waived" : "skipped_payment" };
         }
         if (!job.stripeCustomerId)
           throw new Error(`Job ${job.jobId} is missing a Stripe Customer ID.`);
@@ -207,7 +187,7 @@ export async function POST(req: NextRequest) {
           if (!current || !["unassigned", "assigned"].includes(current.status ?? "") ||
               current.paymentIntentId || current.paymentStatus) return null;
           const frozen = readRentalCharge(current.rentalCharge);
-          if (!frozen || frozen.skippedPayment)
+          if (!frozen || chargeCollectsNothing(frozen))
             throw new RentalPricingError("Rental authorization requires its frozen charge");
           const intent = await authorizeRentalCharge(stripe, job.jobId, job.stripeCustomerId!, frozen);
           await tx.update(jobs).set({ paymentIntentId: intent.id,

@@ -10,6 +10,13 @@ type CustomerPropertiesManagerProps = {
   properties: PropertyRow[];
 };
 
+/** Portfolio units share their building's address; they are not duplicates. Mirrors isPortfolioUnit on the server. */
+const isPortfolioUnit = (p: PropertyRow) =>
+  Boolean(p.unitLabel || p.buildingLabel || p.externalUnitId || p.locationGroupId);
+
+const unitLine = (p: PropertyRow) =>
+  [p.buildingLabel, p.unitLabel && `Unit ${p.unitLabel}`].filter(Boolean).join(" · ");
+
 type MergeFailure = {
   sourcePropertyId: string;
   message: string;
@@ -29,6 +36,10 @@ export function CustomerPropertiesManager({
   if (properties.length === 0) {
     return <p className="text-sm text-gray-500">No properties found.</p>;
   }
+
+  // Merge and delete are for duplicate houses only; units are archived from the Portfolio section.
+  const houses = properties.filter((p) => !isPortfolioUnit(p));
+  const canMerge = houses.length > 1;
 
   async function handleMerge(sourcePropertyId: string) {
     if (!targetId) {
@@ -121,7 +132,7 @@ export function CustomerPropertiesManager({
 
   return (
     <div className="space-y-3">
-      {properties.length > 1 && (
+      {canMerge && (
         <p className="text-xs text-gray-500">
           Duplicate property? Merge the wrong record into the correct one so job
           history and subscriptions move over. If the duplicate has no cleaning
@@ -131,7 +142,8 @@ export function CustomerPropertiesManager({
 
       <ul className="space-y-3">
         {properties.map((property) => {
-          const otherProperties = properties.filter((p) => p.id !== property.id);
+          const isUnit = isPortfolioUnit(property);
+          const otherProperties = houses.filter((p) => p.id !== property.id);
           const isMerging = mergingId === property.id;
           const failedThisProperty =
             mergeFailure?.sourcePropertyId === property.id;
@@ -142,9 +154,18 @@ export function CustomerPropertiesManager({
               className="rounded-lg border border-gray-100 bg-gray-50 p-3 text-sm text-gray-700"
             >
               <p className="font-medium text-gray-900">{property.address}</p>
+              {isUnit && unitLine(property) && (
+                <p className="text-xs font-medium text-gray-700">{unitLine(property)}</p>
+              )}
               <p className="mt-1 text-xs text-gray-500 font-mono">{property.id}</p>
 
-              {properties.length > 1 && !isMerging && (
+              {isUnit && (
+                <p className="mt-2 text-xs text-gray-500">
+                  Portfolio unit. Manage or archive it in the Portfolio section above.
+                </p>
+              )}
+
+              {!isUnit && canMerge && !isMerging && (
                 <div className="mt-2 flex flex-wrap gap-3">
                   <button
                     type="button"

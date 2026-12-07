@@ -1,3 +1,5 @@
+import { db } from "@/db";
+import { refreshPreActiveStatus } from "@/lib/services/portfolio/units.service";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminAuth } from "@/lib/admin-auth";
@@ -118,7 +120,9 @@ export async function PATCH(
       allowOutOfServiceArea: confirmOutOfServiceArea === true,
       actor: userId ?? "admin",
     });
-    return NextResponse.json({ success: true, ...result });
+    // A unit that is not live yet follows its facts (needs details ↔ ready).
+    const setupStatus = await refreshPreActiveStatus(db, idParsed.data.propertyId);
+    return NextResponse.json({ success: true, ...result, setupStatus });
   } catch (err) {
     if (err instanceof ScheduleUpdateError) {
       return NextResponse.json(

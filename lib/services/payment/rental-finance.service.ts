@@ -1,11 +1,11 @@
 import "server-only";
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { RentalFinanceError } from "./rental-finance-error";
 import { db } from "@/db";
 import { jobs, payouts, jobsToCleaners } from "@/db/schemas";
 import { eq, sql } from "drizzle-orm";
-import { PricingService } from "@/lib/services/pricing.service";
-import { buildRentalCharge, rentalJobPricingInput, readRentalCharge, type RentalCharge } from "@/lib/pricing/rental-charge";
-import { rentalQuoteRefusal } from "@/lib/pricing/rental-quote-refusal";
+import { promoAllowed, readRentalCharge, type RentalCharge } from "@/lib/pricing/rental-charge";
+import { priceRentalJob } from "@/lib/services/pricing/rental-price.service";
 import { resolvePromoCodeById } from "@/lib/services/promo-code.service";
 import { computeCleanerPay } from "@/lib/pricing/cleaner-pay";
 import { getStripe } from "@/lib/stripe/get-stripe";
@@ -47,15 +47,17 @@ export async function ensureJobFinance(jobId: string) {
       job.serviceType !== "vacation_rental_subscription" || job.jobSource === "manual" || job.property.customer.skipPayment)
     throw new RentalFinanceError("Financial job scope or billing exception requires management review");
   if (job.paymentIntentId || job.paymentStatus) throw new RentalFinanceError("Enrolled job has an incompatible historical payment; reconcile before billing");
-  const input = rentalJobPricingInput(job.property, job.subscription.durationMonths, job.addonsSnapshot);
-  // Issued add-ons, not today's edited laundry/pet settings.
-  input.laundryService = job.addonsSnapshot?.laundryType as typeof input.laundryService ?? input.laundryService;
-  input.laundryLoads = job.addonsSnapshot?.laundryLoads ?? input.laundryLoads;
-  input.petsAllowed = job.addonsSnapshot?.petsAllowed ?? input.petsAllowed;
-  const price = await new PricingService().calculatePrice(input);
-  const refusal = rentalQuoteRefusal(price, input); if (refusal) throw new RentalFinanceError(refusal);
-  const quote = readRentalCharge(job.rentalCharge) ?? buildRentalCharge(price, job.addonsSnapshot, false);
-  if (!job.rentalCharge && job.promoCodeId) {
+  // The shared price source (engine, legacy column or override rows),
+  // priced on the issued add-ons, not today's edited laundry/pet settings.
+  const priced = await priceRentalJob({ property: requireServiceableProperty(job.property), months: job.subscription.durationMonths,
+    snapshot: job.addonsSnapshot, jobId, cleanStart: job.checkInTime, hasPromo: !job.rentalCharge && !!job.promoCodeId, issuedAddons: true });
+  const input = priced.input;
+  // A frozen receipt is final: a later override that makes today's price
+  // refuse must not block the contract of a clean whose price is already locked.
+  if (!job.rentalCharge && priced.refusal) throw new RentalFinanceError(priced.refusal);
+  const quote = readRentalCharge(job.rentalCharge) ?? priced.candidate(false);
+  // A $0 or whole-job override never takes a promo.
+  if (!job.rentalCharge && job.promoCodeId && promoAllowed(quote)) {
     const { evaluation } = await resolvePromoCodeById(job.promoCodeId, quote.amountCents, job.property.customer.email);
     if (!evaluation.valid) throw new RentalFinanceError("The selected promo needs review before accepting a financial quote");
     quote.chargeAmountCents = evaluation.finalAmountCents;
@@ -94,26 +96,28 @@ export async function prepareFinancialJob(jobId: string) {
 export async function prepareRentalCompletion(jobId: string, consent?: { actor: string; expectedCents: number }) {
   const f = await ensureJobFinance(jobId); if (!f) return null;
   const contract = (await financeContract(f.subscription_id))!;
-  const source = await entitlement(contract.entitlement_id);
-  if (!source) throw new RentalFinanceError("Prepayment provenance is missing");
+  // Saved-card contract (later unit, entitlement NULL): no credit, no reservation;
+  // the full frozen quote is charged off-session to the saved card after evidence.
+  const source = contract.entitlement_id ? await entitlement(contract.entitlement_id) : null;
+  if (contract.entitlement_id && !source) throw new RentalFinanceError("Prepayment provenance is missing");
   const stripe = getStripe(); if (!stripe) throw new RentalFinanceError("Payment provider unavailable");
-  await verifyCreditSource(stripe, source);
+  if (source) await verifyCreditSource(stripe, source);
   const prepared = await db.transaction(async tx => {
     const [job] = await tx.select().from(jobs).where(eq(jobs.id, jobId)).for("update");
     if (!job || job.status !== "awaiting_capture") throw new RentalFinanceError("Canonical final evidence is required before supplemental payment or credit settlement");
     const [proof] = rows(await tx.execute(sql`select job_id from evidence_packets where job_id=${jobId}::uuid and status::text='complete' and final_evidence_submitted_at is not null`));
     if (!proof) throw new RentalFinanceError("Final evidence is missing");
-    const e = (await entitlement(source.id, tx, true))!;
+    const e = source ? (await entitlement(source.id, tx, true))! : null;
     const current = (await jobFinance(jobId, tx))!;
     // Preserve the purchased first-clean discount for matching scope. Periodic
     // due drain remains a separately scheduled component of the frozen quote.
-    const matching = e.applied === 0 && e.balance > 0 && current.scope === e.purchase.scope;
-    const acceptedFirstAmount = e.funded_cents + f.quote.drainCents;
+    const matching = !!e && e.applied === 0 && e.balance > 0 && current.scope === e.purchase.scope;
+    const acceptedFirstAmount = e ? e.funded_cents + f.quote.drainCents : 0;
     const total = current.completion_cents ?? (matching
       ? f.quote.promo ? Math.min(acceptedFirstAmount, f.quote.chargeAmountCents) : acceptedFirstAmount
       : f.quote.chargeAmountCents);
     await tx.execute(sql`update rental_job_finances set completion_cents=${total} where job_id=${jobId}::uuid`);
-    const credit = await reserveCredit(tx, jobId, e, total);
+    const credit = e ? await reserveCredit(tx, jobId, e, total) : 0;
     const due = total - credit;
     if (consent) {
       if (consent.expectedCents !== due || due <= 0) throw new RentalFinanceError("Supplemental amount changed; review the current quote before accepting");
@@ -134,9 +138,9 @@ export async function prepareRentalCompletion(jobId: string, consent?: { actor: 
       op = await runOperation(identity);
       if (op.state !== "paid" && op.state !== "waived") throw new RentalFinanceError(`Clean payment is ${op.state}; reconcile or complete customer payment before settlement`);
     } else op = await runOperation(identity);
-    return { ...prepared, collectedCents: prepared.credit + (op.state === "waived" ? 0 : prepared.due), entitlementId: source.id, paymentId: op.provider_id, operationState: op.state };
+    return { ...prepared, collectedCents: prepared.credit + (op.state === "waived" ? 0 : prepared.due), entitlementId: source?.id ?? null, paymentId: op.provider_id, operationState: op.state };
   }
-  return { ...prepared, collectedCents: prepared.total, entitlementId: source.id, paymentId: null, operationState: "paid" };
+  return { ...prepared, collectedCents: prepared.total, entitlementId: source?.id ?? null, paymentId: null, operationState: "paid" };
 }
 export async function applyRentalCompletion(tx: FinanceTx, jobId: string, expected: NonNullable<Awaited<ReturnType<typeof prepareRentalCompletion>>>) {
   const f = (await jobFinance(jobId, tx))!;
@@ -148,17 +152,21 @@ export async function applyRentalCompletion(tx: FinanceTx, jobId: string, expect
   if (missing.length) throw new RentalFinanceError("Working acceptance changed before settlement; review worker obligations");
   const paid = await operation(`clean:${jobId}`, tx);
   if (expected.due && (!paid || !["paid", "waived"].includes(paid.state) || paid.cents !== expected.due)) throw new RentalFinanceError("Supplemental or clean payment is not settled");
-  const used = await applyCredit(tx, jobId, expected.entitlementId);
+  const used = expected.entitlementId ? await applyCredit(tx, jobId, expected.entitlementId) : 0;
   if (used !== expected.credit) throw new RentalFinanceError("Credit allocation changed");
   await tx.execute(sql`select set_config('cleannami.rental_finance','v1',true)`);
   await financeNotice(tx, `credit-applied:${jobId}`, f.customer_id, jobId, used ? "First-clean prepayment applied" : "Completed clean payment",
-    [`Completed-clean total: $${(expected.total / 100).toFixed(2)}.`, `Prepayment applied: $${(used / 100).toFixed(2)}.`, `${paid?.state === "waived" ? "Additional balance waived" : "Separate payment"}: $${(expected.due / 100).toFixed(2)}.`]);
+    expected.entitlementId
+      ? [`Completed-clean total: $${(expected.total / 100).toFixed(2)}.`, `Prepayment applied: $${(used / 100).toFixed(2)}.`, `${paid?.state === "waived" ? "Additional balance waived" : "Separate payment"}: $${(expected.due / 100).toFixed(2)}.`]
+      : [`Completed-clean total: $${(expected.total / 100).toFixed(2)}.`, `${paid?.state === "waived" ? "Balance waived" : "Charged to your saved card"}: $${(expected.due / 100).toFixed(2)}.`]);
 }
 
 /** Cancellation and worker obligations commit before collection. Provider
  * failure never undoes cancellation or silently removes agreed cleaner pay. */
-export async function cancelFinancialJob(jobId: string, source: "customer" | "admin", actor: string): Promise<CancelJobResult | null> {
+export async function cancelFinancialJob(jobId: string, source: "customer" | "admin", actor: string, noticeLine?: string): Promise<CancelJobResult | null> {
   const f = await ensureJobFinance(jobId); if (!f) return null;
+  // Contracts are append-only, so the policy read here cannot change below.
+  const prepaid = !!(await financeContract(f.subscription_id))?.entitlement_id;
   const result = await db.transaction(async tx => {
     const [job] = await tx.select().from(jobs).where(eq(jobs.id, jobId)).for("update");
     const current = (await jobFinance(jobId, tx))!;
@@ -182,10 +190,10 @@ export async function cancelFinancialJob(jobId: string, source: "customer" | "ad
         throw new RentalFinanceError("Accepted working-pay terms are missing; review before financial cancellation");
       return { assignment: a, pay: computeCleanerPay({ expectedHours: Number(job.expectedHours),
       hourlyRateCents: a.frozenHourlyRateCents, role: a.role, laundryLoads: job.addonsSnapshot?.laundryLoads,
-      urgentBonus: a.urgentBonus, settlement: "late_cancellation" }) };
+      urgentBonus: a.urgentBonus, settlement: "late_cancellation", payOverrideCents: a.frozenPayOverrideCents ?? null }) };
     });
     const contract = (await financeContract(f.subscription_id, tx))!;
-    await entitlement(contract.entitlement_id, tx, true);
+    if (contract.entitlement_id) await entitlement(contract.entitlement_id, tx, true);
     await tx.execute(sql`update prepaid_reservations set state='released' where job_id=${jobId}::uuid and state='active'`);
     await tx.execute(sql`update rental_job_finances set cancellation=${late ? "late_customer" : source === "admin" ? "business" : "timely_customer"},canceled_at=clock_timestamp() where job_id=${jobId}::uuid`);
     await tx.execute(sql`select set_config('cleannami.rental_finance','v1',true)`);
@@ -195,17 +203,18 @@ export async function cancelFinancialJob(jobId: string, source: "customer" | "ad
       laundryBonusAmount: pay.laundryBonus?.toFixed(2) ?? null, status: "pending" }).onConflictDoNothing({ target: [payouts.jobId, payouts.cleanerId] });
     await tx.execute(sql`insert into rental_finance_audit(identity,job_id,actor,action,reason,details)
       values(${`cancellation:${jobId}`},${jobId}::uuid,${actor},'record_cancellation',${late ? "Customer cancellation inside 24 hours" : "Fee-free cancellation"},
-      ${json({ source, acceptedOffers: accepted, payouts: terms.map(({ assignment, pay }) => ({ cleanerId: assignment.cleanerId, role: assignment.role, rateCents: assignment.frozenHourlyRateCents, expectedHours: job.expectedHours, laundryLoads: job.addonsSnapshot?.laundryLoads ?? 0, urgentBonus: assignment.urgentBonus, cents: Math.round(pay.total * 100) })) })}) on conflict do nothing`);
+      ${json({ source, acceptedOffers: accepted, payouts: terms.map(({ assignment, pay }) => ({ cleanerId: assignment.cleanerId, role: assignment.role, rateCents: assignment.frozenHourlyRateCents, payOverrideCents: assignment.frozenPayOverrideCents ?? null, expectedHours: job.expectedHours, laundryLoads: job.addonsSnapshot?.laundryLoads ?? 0, urgentBonus: assignment.urgentBonus, cents: Math.round(pay.total * 100) })) })}) on conflict do nothing`);
     // Keep assignment/pay history. Offer invalidation and authorization derive
     // from canceled status; no timer may now turn standby into working pay.
     await tx.execute(sql`update assignment_offers set state='revoked',revoked_at=clock_timestamp(),reason='job_canceled' where job_id=${jobId}::uuid and state in('pending','accepted')`);
     await financeNotice(tx, `cancel:${jobId}`, f.customer_id, jobId, late ? "Clean late canceled" : "Clean canceled",
-      [late ? `Late-cancellation fee assessed: $${(f.quote.chargeAmountCents / 100).toFixed(2)}. See the job portal for its current collection, waiver or refund status.` : "No late-cancellation fee.",
-        "Your unused first-clean prepayment remains available for this property. The clean was canceled, not completed."]);
+      [...(noticeLine ? [noticeLine] : []), late && f.quote.chargeAmountCents > 0 ? `Late-cancellation fee assessed: $${(f.quote.chargeAmountCents / 100).toFixed(2)}. See the job portal for its current collection, waiver or refund status.` : "No late-cancellation fee.",
+        ...(contract.entitlement_id ? ["Your unused first-clean prepayment remains available for this property."] : []), "The clean was canceled, not completed."]);
     return { late, count: paid.length, already: false };
   });
   let charged = false;
-  if (result.late) {
+  // A $0 override receipt has no fee to collect: no operation, no PaymentIntent.
+  if (result.late && f.quote.chargeAmountCents > 0) {
     try {
       const identity = `late:${jobId}`;
       if (!(await operation(identity))) {
@@ -220,6 +229,6 @@ export async function cancelFinancialJob(jobId: string, source: "customer" | "ad
   }
   return { jobId, lateCancel: result.late, cleanersReleased: result.already ? 0 : result.count,
     customerCharged: charged, cleanerPaid: false,
-    message: result.late ? `Clean late canceled. Fee ${charged ? "collected" : "pending or requiring payment review"}; accepted working-cleaner payouts are recorded separately. Unused prepayment is preserved.`
-      : "Clean canceled without a late fee. Unused first-clean prepayment is preserved." };
+    message: result.late ? `Clean late canceled. Fee ${f.quote.chargeAmountCents === 0 ? "not charged (this clean was priced at $0.00)" : charged ? "collected" : "pending or requiring payment review"}; accepted working-cleaner payouts are recorded separately.${prepaid ? " Unused prepayment is preserved." : ""}`
+      : `Clean canceled without a late fee.${prepaid ? " Unused first-clean prepayment is preserved." : ""}` };
 }

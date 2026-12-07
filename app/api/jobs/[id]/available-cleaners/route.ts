@@ -5,9 +5,10 @@ import {
 import { getAdminAuth } from "@/lib/admin-auth";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { jobs } from "@/db/schemas";
-import { eq } from "drizzle-orm";
+import { jobs, jobsToCleaners } from "@/db/schemas";
+import { and, eq, inArray } from "drizzle-orm";
 import { findScheduleConflict } from "@/lib/services/assignment/schedule-conflict";
+import { sameBuildingDayFeasible } from "@/lib/services/assignment/same-building";
 
 const SERVICE_RADIUS_MILES = 25;
 
@@ -30,11 +31,15 @@ const SERVICE_RADIUS_MILES = 25;
  * - `same_day` only — the cleaner works that day but the hours are free. Policy
  * blocks it; a Super Admin may override with a reason.
  *
+ * - `same_building` — the cleaner works that day, but every job is in one verified,
+ * dispatch-enabled building and the planner sequences the day. Assignable;
+ * the planned windows are stored on assignment.
+ *
  * That distinction is the whole point of keeping both rules on
  * `findScheduleConflict`. Without it the UI can only say "no", which is how an
  * override becomes a reflex rather than a decision.
  */
-type CleanerConflictState = "free" | "same_day" | "overlapping";
+type CleanerConflictState = "free" | "same_day" | "overlapping" | "same_building";
 
 export async function GET(
   request: NextRequest,
@@ -83,6 +88,16 @@ export async function GET(
       }
     > = [];
 
+    // This list picks a replacement: the cleaners now on the job are not the candidate's teammates.
+    const holders = job?.checkInTime
+      ? (
+          await db.query.jobsToCleaners.findMany({
+            where: and(eq(jobsToCleaners.jobId, id), inArray(jobsToCleaners.role, ["primary", "laundry_lead"])),
+            columns: { cleanerId: true },
+          })
+        ).map((a) => a.cleanerId)
+      : [];
+
     for (const cleaner of result.cleaners) {
       let conflictState: CleanerConflictState = "free";
       let conflictJobId: string | null = null;
@@ -97,9 +112,14 @@ export async function GET(
           expectedHours: job.expectedHours,
           excludeJobId: id,
           rule: "same_day",
+          sameBuilding: false,
         });
 
-        if (sameDay) {
+        if (sameDay && (await sameBuildingDayFeasible({ cleanerId: cleaner.id, jobId: id, replacing: holders }))) {
+          conflictState = "same_building";
+          conflictJobId = sameDay.jobId;
+          conflictDate = sameDay.easternDate;
+        } else if (sameDay) {
           const overlapping = await findScheduleConflict({
             cleanerId: cleaner.id,
             checkInTime: job.checkInTime,

@@ -47,6 +47,13 @@ export type CleanerPayInput = {
   laundryLoads?: number | null;
   urgentBonus?: boolean | null;
   arrivalDelayMinutes?: number | null;
+  /**
+   * The assignment's frozen pay override
+   * (`jobs_to_cleaners.frozen_pay_override_cents`). It replaces base pay only;
+   * laundry and urgent bonuses still apply and the late deduction is capped on it.
+   * REQUIRED on purpose (null = none) so the compiler finds every payout path.
+   */
+  payOverrideCents: number | null;
 };
 
 export type CleanerPayResult = {
@@ -64,7 +71,12 @@ export type CleanerPayResult = {
 
 /** Compute a single cleaner's payout for a job (dollars). */
 export function computeCleanerPay(input: CleanerPayInput): CleanerPayResult {
+  if (input.payOverrideCents != null && (!Number.isSafeInteger(input.payOverrideCents) || input.payOverrideCents < 100))
+    throw new Error("Pay override must be whole cents of at least $1.00");
   if (input.residentialPricing !== undefined) {
+    // Overrides are rental-only (0081 refuses them elsewhere); never mix a
+    // residential pay contract with one.
+    if (input.payOverrideCents != null) throw new Error("A pay override cannot apply to a residential pay contract");
     // Only an absent contract is legacy. Explicit null/corrupt versions must
     // never silently select the old compensation formula.
     const frozen = readResidentialSnapshot({
@@ -111,7 +123,7 @@ export function computeCleanerPay(input: CleanerPayInput): CleanerPayResult {
     input.hourlyRateCents && input.hourlyRateCents > 0
       ? input.hourlyRateCents
       : DEFAULT_HOURLY_RATE_CENTS;
-  const basePayCents = hourlyPayCents(input.expectedHours, rateCents);
+  const basePayCents = input.payOverrideCents ?? hourlyPayCents(input.expectedHours, rateCents);
   const basePay = basePayCents / 100;
 
   let laundryBonus: number | null = null;

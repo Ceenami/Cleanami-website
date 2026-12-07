@@ -14,6 +14,7 @@ import { dateAvailabilityLocked } from "@/lib/cleaner/availability-deadline";
 import { jobOperationsWarning } from "@/lib/jobs/operations-status";
 import { getJobDisplay } from "@/lib/constants/service-type";
 import { scheduleWarnings } from "@/lib/jobs/schedule-warnings";
+import { plannedPairs } from "@/lib/services/assignment/same-building";
 
 const EASTERN_TZ = "America/New_York";
 const MAX_DAYS = 31;
@@ -164,7 +165,29 @@ export async function getAdminCleanerSchedule(requestedRange?: {
         lte(availabilityDays.date, range.end),
       ),
     );
-  const conflicts = scheduleWarnings(jobRows);
+  // Plans only matter for the jobs shown: bound the read to their days.
+  const shownTimes = jobRows.flatMap((job) => (job.checkInTime ? [job.checkInTime.getTime()] : []));
+  const conflicts = scheduleWarnings(
+    jobRows,
+    shownTimes.length
+      ? await plannedPairs(
+          db,
+          [
+            ...new Set(
+              jobRows.flatMap((job) =>
+                job.cleaners
+                  .filter((c) => c.role === "primary" || c.role === "laundry_lead")
+                  .map((c) => c.cleanerId),
+              ),
+            ),
+          ],
+          {
+            from: new Date(Math.min(...shownTimes) - 2 * 86_400_000),
+            to: new Date(Math.max(...shownTimes) + 2 * 86_400_000),
+          },
+        )
+      : new Set<string>(),
+  );
   return {
     range,
     dateLocks: Object.fromEntries(

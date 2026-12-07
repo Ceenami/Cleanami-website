@@ -15,7 +15,7 @@ export const json = (value: unknown) => sql`${JSON.stringify(value)}::jsonb`;
 export type Entitlement = { id: string; customer_id: string; property_id: string; source_payment_id: string;
   funded_cents: number; purchase: { scope: string; price: RentalCheckoutTerms["price"]; form: Record<string, unknown>; serviceNotBefore?: string };
   state: "active" | "held"; hold_reason: string | null; balance: number; applied: number; reserved: number };
-export type FinanceContract = { subscription_id: string; customer_id: string; property_id: string; entitlement_id: string; policy: string;
+export type FinanceContract = { subscription_id: string; customer_id: string; property_id: string; entitlement_id: string | null; policy: string;
   reactivation_terms: { startDate: string; endDate: string; minimumEndsAt: string; requestId: string; sourceSubscriptionId: string } | null };
 /** Disabling enrollment is supported; disabling readers cannot route an
  * enrolled obligation back into legacy financial handling. */

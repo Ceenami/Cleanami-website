@@ -194,6 +194,7 @@ async function captureLocked(
             role: a.role,
             urgentBonus: a.urgentBonus,
             arrivalDelayMinutes,
+            payOverrideCents: a.frozenPayOverrideCents ?? null,
           }),
         );
     } catch {
@@ -364,6 +365,7 @@ async function captureLocked(
           laundryLoads: job.addonsSnapshot?.laundryLoads,
           urgentBonus: assignment.urgentBonus,
           arrivalDelayMinutes,
+          payOverrideCents: assignment.frozenPayOverrideCents ?? null,
         });
 
       await db
@@ -535,6 +537,7 @@ async function captureLocked(
         laundryLoads: job.addonsSnapshot?.laundryLoads,
         urgentBonus: assignment.urgentBonus,
         arrivalDelayMinutes,
+        payOverrideCents: assignment.frozenPayOverrideCents ?? null,
       });
 
     await db

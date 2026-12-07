@@ -1,4 +1,5 @@
 import "server-only";
+import { activateOnPaidBooking } from "@/lib/services/portfolio/accounts.service";
 import { recordRentalFunding } from "./payment/rental-credit";
 
 import { getDbOrNull } from "@/db";
@@ -101,7 +102,14 @@ async function uploadFileWithRetry(
 
 export async function completeOnboardingForPayment(
   formData: SignupFormData,
-  paymentIntentId: string
+  paymentIntentId: string,
+  /**
+   * Activate a unit the admin already prepared instead of
+   * creating a property. Every payment check below is unchanged; only the
+   * property step differs: the existing unit is locked, must belong to the paying
+   * customer, be `ready` and match the paid address, and becomes `active`.
+   */
+  options: { existingPropertyId?: string } = {},
 ): Promise<CompleteOnboardingResult> {
   try {
     const stripe = getStripe();
@@ -346,6 +354,8 @@ export async function completeOnboardingForPayment(
             stripeCustomerId,
             portalAccessEnabled: true,
             updatedAt: new Date(),
+            // A draft/invited account becomes active on its first paid booking.
+            ...activateOnPaidBooking,
           },
         })
         .returning();
@@ -396,10 +406,25 @@ export async function completeOnboardingForPayment(
         propertyValues.geocodedAt = new Date();
       }
 
-      const [property] = await tx
-        .insert(properties)
-        .values(propertyValues as typeof properties.$inferInsert)
-        .returning();
+      let property: typeof properties.$inferSelect;
+      if (options.existingPropertyId) {
+        const [unit] = await tx.select().from(properties)
+          .where(eq(properties.id, options.existingPropertyId)).for("update");
+        if (!unit || unit.customerId !== customer.id)
+          throw Error("Activated unit does not belong to the paying account; preserve payment for review");
+        if (unit.setupStatus !== "ready" && unit.setupStatus !== "active")
+          throw Error("Unit is no longer ready for activation; preserve payment for review");
+        if (unit.address.trim().toLowerCase() !== address.trim().toLowerCase())
+          throw Error("Activated unit address does not match the paid booking; preserve payment for review");
+        [property] = await tx.update(properties)
+          .set({ setupStatus: "active", updatedAt: new Date() })
+          .where(eq(properties.id, unit.id)).returning();
+      } else {
+        [property] = await tx
+          .insert(properties)
+          .values(propertyValues as typeof properties.$inferInsert)
+          .returning();
+      }
 
       const startDate = purchaseDates ? new Date(`${purchaseDates.startDate}T12:00:00Z`) : new Date(firstCleanDate!);
       const endDate = new Date(startDate);

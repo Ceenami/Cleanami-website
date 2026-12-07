@@ -3,6 +3,8 @@ import { PropertiesPageClient } from '@/components/dashbboard/admin/properties/P
 import { PrefetchedInfinitePage } from '@/components/PrefetchedInfinitePage';
 import { getCustomerAuth } from '@/lib/customer-auth';
 import { redirect } from 'next/navigation';
+import { PortfolioUnits } from '@/components/customer/PortfolioUnits';
+import { CalendarReviewPanel } from '@/components/calendar/CalendarReviewPanel';
 
 export default async function Page({
   params,
@@ -26,11 +28,17 @@ export default async function Page({
   }
 
   return (
-    <PrefetchedInfinitePage
-      queryKey={['properties', { search: '' }]}
-      queryFn={() => getPropertiesWithOwner({ page: 1, limit: 10, query: '', customerId })}
-    >
-      <PropertiesPageClient />
-    </PrefetchedInfinitePage>
+    <div className="space-y-6">
+      {/* Client-only, session-scoped (/api/customer/units); no SSR prefetch. */}
+      {/* Client-only, session-scoped (/api/customer/calendar/discrepancies). */}
+      {slug === 'customer' && <CalendarReviewPanel scope="customer" />}
+      {slug === 'customer' && <PortfolioUnits />}
+      <PrefetchedInfinitePage
+        queryKey={['properties', { search: '' }]}
+        queryFn={() => getPropertiesWithOwner({ page: 1, limit: 10, query: '', customerId })}
+      >
+        <PropertiesPageClient />
+      </PrefetchedInfinitePage>
+    </div>
   );
 }

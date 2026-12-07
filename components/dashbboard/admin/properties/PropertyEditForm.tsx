@@ -26,6 +26,8 @@ interface Props {
 }
 
 export const PropertyEditForm = ({ property }: Props) => {
+  // A live unit's calendar is replaced through CalendarFeedPanel (preview + reconcile).
+  const calendarLocked = property.setupStatus === "active" && !!property.iCalUrl;
   const refreshSchedule = usePropertyScheduleRefresh();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -287,7 +289,14 @@ export const PropertyEditForm = ({ property }: Props) => {
             value={form.iCalUrl}
             onChange={(e) => setForm({ ...form, iCalUrl: e.target.value })}
             placeholder="https://..."
+            readOnly={calendarLocked}
+            aria-describedby={calendarLocked ? "ical-locked-help" : undefined}
           />
+          {calendarLocked && (
+            <p id="ical-locked-help" className="mt-1 text-xs text-gray-600">
+              Change a live unit&apos;s calendar with &ldquo;Replace calendar&rdquo; below, so its upcoming cleans are checked against the new calendar.
+            </p>
+          )}
         </div>
 
         <p className="text-sm text-gray-600">

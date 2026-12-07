@@ -1,5 +1,6 @@
 // lib/queries/jobs.ts
 import "server-only";
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { financialCancellationKinds } from "@/lib/services/payment/rental-finance-labels";
 import { financeContract } from "@/lib/services/payment/rental-credit";
 import { jobFinance } from "@/lib/services/payment/rental-finance.service";
@@ -20,7 +21,8 @@ import { loadAdminJobOperations } from "@/lib/services/admin-job-operations";
 import { assignmentIssueFilter } from "@/lib/services/assignment/lifecycle-read.service";
 import type { AssignmentIssue } from "@/lib/services/assignment/lifecycle-policy";
 import { loadJobRestockCounts } from "@/lib/queries/admin-restocking";
-import { eq, sql, and, gte, lte, asc, desc } from "drizzle-orm";
+import { eq, sql, and, gte, lte, asc, desc, inArray, type SQL } from "drizzle-orm";
+import { CALENDAR_STATUS_GROUPS, type CalendarStatusGroup } from "@/lib/jobs/calendar-status";
 import { EVIDENCE_BUCKET, createSignedUrls } from "@/lib/storage/signed-url";
 import { toEasternDateString } from "@/lib/time/eastern";
 import {
@@ -139,6 +141,8 @@ export async function getJobsWithDetails({
         bathCount: properties.bathCount,
         hasHotTub: properties.hasHotTub,
         laundryType: properties.laundryType,
+        unitLabel: properties.unitLabel,
+        buildingLabel: properties.buildingLabel,
       },
 
       subscription: {
@@ -384,7 +388,7 @@ export async function getJobDetails(jobId: string) {
   // per room.
   const evidencePacket = await signEvidencePacket(
     job.evidencePacket,
-    job.property,
+    job.property ? requireServiceableProperty(job.property) : job.property,
     isChecklistSnapshot(job.checklistSnapshot)
       ? job.checklistSnapshot.photoRequirements
       : undefined,
@@ -411,14 +415,30 @@ export type JobDetails = Awaited<ReturnType<typeof getJobDetails>>;
 export async function getJobsForCalendar({
   startDate,
   endDate,
+  customerId,
+  propertyId,
+  building,
+  status,
 }: {
   startDate: Date;
   endDate: Date;
+  /** Optional admin filters (client N-B6: unit, date, status), combined with AND. */
+  customerId?: string;
+  propertyId?: string;
+  building?: string;
+  status?: CalendarStatusGroup;
 }) {
+  const unitScope: SQL[] = [];
+  if (customerId) unitScope.push(eq(properties.customerId, customerId));
+  if (propertyId) unitScope.push(eq(properties.id, propertyId));
+  if (building) unitScope.push(sql`lower(trim(coalesce(${properties.buildingLabel}, ''))) = ${building.trim().toLowerCase()}`);
   const rows = await db.query.jobs.findMany({
     where: and(
       gte(jobs.checkInTime, startDate),
       lte(jobs.checkInTime, endDate),
+      // One statement: the unit filter is a sub-select, not a second query.
+      unitScope.length ? inArray(jobs.propertyId, db.select({ id: properties.id }).from(properties).where(and(...unitScope))) : undefined,
+      status ? inArray(jobs.status, [...CALENDAR_STATUS_GROUPS[status]]) : undefined,
     ),
     orderBy: (jobs, { asc }) => [asc(jobs.checkInTime)],
     with: {
@@ -426,6 +446,8 @@ export async function getJobsForCalendar({
       property: {
         columns: {
           address: true,
+          buildingLabel: true,
+          unitLabel: true,
         },
       },
       cleaners: {

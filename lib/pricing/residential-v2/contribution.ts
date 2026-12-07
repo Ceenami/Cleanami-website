@@ -56,6 +56,7 @@ export function calculateV2Contribution(job: {
                   assignmentTerms: c.residentialPayTerms,
                   urgentBonus: c.urgentBonus,
                   arrivalDelayMinutes: job.evidencePacket?.arrivalDelayMinutes,
+                  payOverrideCents: null,
                 }).total * 100,
               )),
           0,

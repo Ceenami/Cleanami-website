@@ -25,8 +25,10 @@ import type { CancelJobResult } from "../customer-cancellation.service";
 export async function cancelExecutionJob(
   jobId: string,
   source: "customer" | "admin",
+  /** Calendar removal names itself as the actor and tells the customer why. */
+  options?: { actor?: string; notice?: string },
 ): Promise<CancelJobResult> {
-  const financial = await cancelFinancialJob(jobId, source, `${source}-issued-cancellation`);
+  const financial = await cancelFinancialJob(jobId, source, options?.actor ?? `${source}-issued-cancellation`, options?.notice);
   if (financial) return financial;
   const context = await db.transaction(async (tx) => {
     const [job] = await tx
@@ -72,12 +74,13 @@ export async function cancelExecutionJob(
         computeCleanerPay({ residentialPricing: job.addonsSnapshot?.residentialPricing,
           assignmentTerms: a.residentialPayTerms, settlement: "late_cancellation",
           expectedHours: Number(job.expectedHours), hourlyRateCents: a.frozenHourlyRateCents,
-          role: a.role, laundryLoads: job.addonsSnapshot?.laundryLoads, urgentBonus: a.urgentBonus });
+          role: a.role, laundryLoads: job.addonsSnapshot?.laundryLoads, urgentBonus: a.urgentBonus,
+          payOverrideCents: a.frozenPayOverrideCents ?? null });
     }
     if (!claim) {
       await tx.insert(jobOperationAudit).values({
         jobId,
-        actor: source,
+        actor: options?.actor ?? source,
         operation: "cancellation_claim",
         identity: late ? "late" : "on-time",
       });
@@ -210,8 +213,13 @@ export async function cancelExecutionJob(
           assignmentTerms: a.residentialPayTerms, settlement: "late_cancellation",
           expectedHours: Number(job.expectedHours), hourlyRateCents: a.frozenHourlyRateCents,
           role: a.role, laundryLoads: job.addonsSnapshot?.laundryLoads, urgentBonus: a.urgentBonus,
+          payOverrideCents: a.frozenPayOverrideCents ?? null,
         }) : null;
-        const amount = pay?.total ?? Number(job.expectedHours || "0") * CLEANER_HOURLY_RATE + (a.urgentBonus ? 10 : 0);
+        // A frozen pay override replaces the base of this rule too.
+        const cancelBase = a.frozenPayOverrideCents != null
+          ? a.frozenPayOverrideCents / 100
+          : Number(job.expectedHours || "0") * CLEANER_HOURLY_RATE;
+        const amount = pay?.total ?? cancelBase + (a.urgentBonus ? 10 : 0);
         await tx
           .insert(payouts)
           .values({
@@ -236,7 +244,7 @@ export async function cancelExecutionJob(
         .where(eq(jobs.id, jobId));
       await tx.insert(jobOperationAudit).values({
         jobId,
-        actor: source,
+        actor: options?.actor ?? source,
         operation: "cancellation_done",
         identity: "once",
       });
@@ -258,11 +266,11 @@ export async function cancelExecutionJob(
     await sendExecutionNotice(
       jobId,
       "canceled",
-      context.late
+      [options?.notice, context.late
         ? "This was a late cancellation; the assigned cleaner will still be paid."
         : refunded
           ? "Your prepaid charge was refunded in full."
-          : "No charge applies to this on-time cancellation.",
+          : "No charge applies to this on-time cancellation."].filter(Boolean).join(" "),
     );
   return response;
 }

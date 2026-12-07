@@ -228,6 +228,23 @@ export type MergePropertiesResult = {
   checklistFilesMoved: number;
 };
 
+/**
+ * A unit of a rental portfolio, not a single house. Units at one building share
+ * an address, so they look like duplicates; they are archived from the portfolio
+ * section instead, never merged or deleted here.
+ */
+export function isPortfolioUnit(p: {
+  unitLabel?: string | null;
+  buildingLabel?: string | null;
+  externalUnitId?: string | null;
+  locationGroupId?: string | null;
+}): boolean {
+  return Boolean(p.unitLabel || p.buildingLabel || p.externalUnitId || p.locationGroupId);
+}
+
+const PORTFOLIO_UNIT_REFUSAL =
+  "This is a unit of a rental portfolio, not a duplicate. Units at one building share an address; archive a unit from the Portfolio section instead.";
+
 export async function mergeProperties(
   sourcePropertyId: string,
   targetPropertyId: string
@@ -248,6 +265,10 @@ export async function mergeProperties(
 
   if (source.customerId !== target.customerId) {
     throw new Error("Properties must belong to the same customer to merge");
+  }
+
+  if (isPortfolioUnit(source) || isPortfolioUnit(target)) {
+    throw new Error(PORTFOLIO_UNIT_REFUSAL);
   }
 
   return db.transaction(async (tx) => {
@@ -338,6 +359,15 @@ export async function updateProperty(
     laundryLoads: mergedLaundryLoads,
   });
 
+  // New custom prices are price-override rows with a reason,
+  // effective date and audit. The legacy column can be kept or cleared, never
+  // set or changed to a new positive amount. Rental units only: price_overrides is
+  // rental-only, and a residential unit's column still marks an agreed custom price.
+  if (existing.serviceType === "vacation_rental_subscription" &&
+      input.priceOverrideCents !== undefined && (input.priceOverrideCents ?? 0) > 0 &&
+      input.priceOverrideCents !== existing.priceOverrideCents)
+    throw new Error("Set custom prices in the unit's price overrides. The old custom price can only be kept or cleared.");
+
   const patch: Record<string, unknown> = { updatedAt: new Date() };
   const editableKeys: (keyof UpdatePropertyInput)[] = [
     "address",
@@ -405,6 +435,10 @@ export async function updateProperty(
   // older builds. Comparing only the defaults made a successful re-save a no-op.
   // A calendar URL replacement must still be saved separately before reconciling.
   const calendarChanged = input.iCalUrl !== undefined && input.iCalUrl !== existing.iCalUrl;
+  // A live unit's calendar changes only through the calendar panel,
+  // which previews the change and reconciles its bookings (reviews, never silent cancels).
+  if (calendarChanged && existing.setupStatus === 'active' && existing.iCalUrl)
+    throw new ScheduleUpdateError('Use "Replace calendar" on this unit so its upcoming cleans are reconciled with the new calendar.');
   const savesRentalTimes = existing.serviceType === 'vacation_rental_subscription'
     && (input.defaultCheckOutTime !== undefined || input.defaultCheckInTime !== undefined);
   if (propertyTimesChanged(existing, after) || (savesRentalTimes && !calendarChanged)) {
@@ -431,11 +465,23 @@ export async function deleteProperty(
 ): Promise<DeletePropertyResult> {
   const property = await db.query.properties.findFirst({
     where: eq(properties.id, propertyId),
-    columns: { id: true, address: true, customerId: true },
+    columns: {
+      id: true,
+      address: true,
+      customerId: true,
+      unitLabel: true,
+      buildingLabel: true,
+      externalUnitId: true,
+      locationGroupId: true,
+    },
   });
 
   if (!property) {
     throw new Error("Property not found");
+  }
+
+  if (isPortfolioUnit(property)) {
+    throw new Error(PORTFOLIO_UNIT_REFUSAL);
   }
 
   const linkedJobs = await db.query.jobs.findFirst({

@@ -49,9 +49,9 @@ export function CustomerJobList() {
                         timeZone: "America/New_York",
                         timeZoneName: "short",
                       })
-                    : "Not scheduled"}{" "}
-                  · {job.arrivalWindowLabel} ·{" "}
-                  {job.status?.replaceAll("_", " ")}
+                    : "Not scheduled"}
+                  {job.arrivalWindowLabel ? ` · ${job.arrivalWindowLabel}` : ""}
+                  {job.status ? ` · ${job.status.replaceAll("_", " ")}` : ""}
                 </p>
               </li>
             ))}

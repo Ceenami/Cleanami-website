@@ -2,36 +2,14 @@ import { db } from "@/db";
 import { subscriptions } from "@/db/schemas/subscriptions.schema";
 import { eq } from "drizzle-orm";
 import { ICalService } from "@/lib/services/iCal/ical.service";
-import { CancellationDetectionService } from "@/lib/services/cancellation-detection/cancellationDetection.service";
 import { assertCronAuth } from "@/lib/auth/cron-auth";
 
 export async function GET(request: Request) {
   const unauthorized = assertCronAuth(request);
   if (unauthorized) return unauthorized;
 
-  console.log("=== CANCELLATION DETECTION ===");
-  const cancellationService = new CancellationDetectionService(db);
-
-  try {
-    const cancellationResult =
-      await cancellationService.detectCancellationsForAllSubscriptions();
-
-    if (cancellationResult.success) {
-      console.log(
-        `✓ Cancellation detection completed: ${cancellationResult.totalJobsCancelled} jobs cancelled across ${cancellationResult.totalSubscriptions} subscriptions`
-      );
-    } else {
-      console.error(
-        `✗ Cancellation detection failed: ${cancellationResult.message}`
-      );
-    }
-  } catch (cancellationError) {
-    console.error(
-      "Cancellation detection error (continuing with sync):",
-      cancellationError
-    );
-  }
-
+  // One reconcile pass per unit. The old detector, which
+  // archived and deleted jobs whose composite UID was missing, is gone.
   console.log("Starting automated calendar sync for all active subscriptions");
 
   try {
@@ -72,13 +50,23 @@ export async function GET(request: Request) {
         if (result.success) {
           results.successful++;
           console.log(
-            `✓ Synced subscription ${subscription.id}: ${result.totalSynced} jobs`
+            `✓ Synced subscription ${subscription.id}: ${result.message}`
           );
+
+          // Bookings that could not become jobs are skipped so the rest of the
+          // feed still syncs, but the subscription stays flagged for review.
+          const issues = "issues" in result ? result.issues ?? [] : [];
+          for (const issue of issues) {
+            results.errors.push({
+              subscriptionId: subscription.id,
+              error: `${issue.event}: ${issue.error}`,
+            });
+          }
 
           await db
             .update(subscriptions)
             .set({
-              iCalSyncFailed: false,
+              iCalSyncFailed: issues.length > 0,
               lastSyncAttempt: new Date(),
             })
             .where(eq(subscriptions.id, subscription.id));
@@ -124,6 +112,28 @@ export async function GET(request: Request) {
     }
 
     console.log("Sync completed:", results);
+
+    // Notices for reviews not yet announced (incl. the 0079 backfill)
+    // and the T-72/T-24 admin alerts. Best-effort; never blocks the run.
+    try {
+      const { alertUpcomingDiscrepancies, notifyPendingDiscrepancies } = await import(
+        "@/lib/services/calendar/discrepancy.service"
+      );
+      const announced = await notifyPendingDiscrepancies();
+      const alerted = await alertUpcomingDiscrepancies();
+      console.log(`✓ Calendar reviews: ${announced} announced, ${alerted} deadline alerts`);
+    } catch (reviewError) {
+      console.error("Calendar review notices error:", reviewError);
+    }
+
+    // Overdue hot-tub drains (one admin alert per transition).
+    try {
+      const { checkOverdueDrains } = await import("@/lib/services/pricing/drain-overdue.service");
+      const drains = await checkOverdueDrains();
+      console.log(`✓ Drain cadence: ${drains.checked} units, ${drains.flagged} newly overdue, ${drains.cleared} cleared`);
+    } catch (drainError) {
+      console.error("Drain overdue check error:", drainError);
+    }
 
     // After the sync completes, run the in-repo assignment engine (replaces the
     // former Supabase `job-assignment-engine` edge function).
