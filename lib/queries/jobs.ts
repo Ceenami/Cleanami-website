@@ -141,6 +141,8 @@ export async function getJobsWithDetails({
         bathCount: properties.bathCount,
         hasHotTub: properties.hasHotTub,
         laundryType: properties.laundryType,
+        unitLabel: properties.unitLabel,
+        buildingLabel: properties.buildingLabel,
       },
 
       subscription: {

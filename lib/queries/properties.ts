@@ -228,6 +228,23 @@ export type MergePropertiesResult = {
   checklistFilesMoved: number;
 };
 
+/**
+ * A unit of a rental portfolio, not a single house. Units at one building share
+ * an address, so they look like duplicates; they are archived from the portfolio
+ * section instead, never merged or deleted here.
+ */
+export function isPortfolioUnit(p: {
+  unitLabel?: string | null;
+  buildingLabel?: string | null;
+  externalUnitId?: string | null;
+  locationGroupId?: string | null;
+}): boolean {
+  return Boolean(p.unitLabel || p.buildingLabel || p.externalUnitId || p.locationGroupId);
+}
+
+const PORTFOLIO_UNIT_REFUSAL =
+  "This is a unit of a rental portfolio, not a duplicate. Units at one building share an address; archive a unit from the Portfolio section instead.";
+
 export async function mergeProperties(
   sourcePropertyId: string,
   targetPropertyId: string
@@ -248,6 +265,10 @@ export async function mergeProperties(
 
   if (source.customerId !== target.customerId) {
     throw new Error("Properties must belong to the same customer to merge");
+  }
+
+  if (isPortfolioUnit(source) || isPortfolioUnit(target)) {
+    throw new Error(PORTFOLIO_UNIT_REFUSAL);
   }
 
   return db.transaction(async (tx) => {
@@ -444,11 +465,23 @@ export async function deleteProperty(
 ): Promise<DeletePropertyResult> {
   const property = await db.query.properties.findFirst({
     where: eq(properties.id, propertyId),
-    columns: { id: true, address: true, customerId: true },
+    columns: {
+      id: true,
+      address: true,
+      customerId: true,
+      unitLabel: true,
+      buildingLabel: true,
+      externalUnitId: true,
+      locationGroupId: true,
+    },
   });
 
   if (!property) {
     throw new Error("Property not found");
+  }
+
+  if (isPortfolioUnit(property)) {
+    throw new Error(PORTFOLIO_UNIT_REFUSAL);
   }
 
   const linkedJobs = await db.query.jobs.findFirst({
