@@ -10,7 +10,9 @@ let providerAvailable = true, createError = null, duringCreate = null, emailMode
 const requests = [], emailRequests = [], snapshots = new Map(), cleanerPreferences = [];
 const messages = id => ({ fetch: async () => { if (!snapshots.has(id)) throw Error('Synthetic provider lookup unavailable'); return snapshots.get(id); } });
 messages.create = async input => { requests.push(input); if (duringCreate) await duringCreate(); if (createError) throw createError; return { sid: sid() }; };
-replace('lib/services/sms.service.ts', { getTwilio: () => providerAvailable ? { messages } : null });
+// The opt-out footer rule has its own tests; here every text is treated as footer-due.
+replace('lib/services/sms.service.ts', { getTwilio: () => providerAvailable ? { messages } : null,
+  optOutFooterDue: async () => true, SMS_OPT_OUT_FOOTER: 'Reply STOP to opt out or HELP for help.' });
 replace('lib/resend.ts', { EMAIL_FROM: 'synthetic@example.invalid', getEmailUnavailableMessage: () => 'Synthetic email disabled',
   getResend: () => emailMode === 'off' ? null : { emails: { send: async input => { emailRequests.push(input); if (emailMode === 'throw') throw Error('Synthetic lost email response'); return { data:{id:'synthetic'},error:null }; } } } });
 replace('lib/emails/TransactionalEmail.tsx', { __esModule:true,default:props=>props });
