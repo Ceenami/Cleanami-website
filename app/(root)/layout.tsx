@@ -124,22 +124,10 @@ export default function Layout({
           </div>
 
           {/* Copyright and Credits */}
-          <div className="pt-6 flex flex-col md:flex-row justify-between items-center text-sm text-gray-500">
-            <p className="order-2 md:order-1 mt-4 md:mt-0">
+          <div className="pt-6 text-center text-sm text-gray-500">
+            <p>
               &copy; {new Date().getFullYear()} <strong>CleanNami</strong>. All
               rights reserved.
-            </p>
-            <p className="order-1 md:order-2">
-              Built by{" "}
-              <a
-                href="https://trotchiedigital.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-gray-600 hover:text-brand font-medium transition-colors duration-200"
-              >
-                Trotchie Digital Solutions
-              </a>
-              .
             </p>
           </div>
         </div>
