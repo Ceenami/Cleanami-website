@@ -23,6 +23,7 @@ import { toast } from "sonner";
 import { isServiceUnavailableMessage } from "@/lib/env/messages";
 import { serializeSignupFormDataForServer } from "@/lib/validations/bookng-modal/serialize-signup-form";
 import { getSubscriptionDiscountRate } from "@/lib/pricing/subscription-discount";
+import { EMAILS_DONT_MATCH, emailConfirmMismatch } from "@/lib/validations/email-confirm";
 
 // Session persistence
 import { useSessionPersistence } from "@/hooks/useSessionPersistence";
@@ -333,12 +334,9 @@ export const SignupForm = ({
     const result = prepaidCredit
       ? prepaidSignupFormSchema.partial().safeParse({ ...formData, firstCleanDate: formData.firstCleanDate ?? undefined })
       : signupFormSchema.partial().safeParse(formData);
-    if (result.success) {
-      setErrors({});
-      return true;
-    }
 
-    const fieldErrors = result.error.flatten().fieldErrors;
+    const fieldErrors: Partial<Record<keyof SignupFormData, string[]>> =
+      result.success ? {} : result.error.flatten().fieldErrors;
     const currentStepErrors: Record<string, string[] | undefined> = {};
     let hasErrorOnStep = false;
     fieldsToValidate.forEach((field) => {
@@ -347,6 +345,15 @@ export const SignupForm = ({
         hasErrorOnStep = true;
       }
     });
+    // `.partial()` drops the schema's form-level email check, so run it here.
+    if (
+      fieldsToValidate.includes("emailConfirm") &&
+      !currentStepErrors.emailConfirm &&
+      emailConfirmMismatch(formData.email, formData.emailConfirm)
+    ) {
+      currentStepErrors.emailConfirm = [EMAILS_DONT_MATCH];
+      hasErrorOnStep = true;
+    }
     setErrors(currentStepErrors);
     return !hasErrorOnStep;
   };

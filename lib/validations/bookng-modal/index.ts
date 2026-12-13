@@ -4,6 +4,7 @@ import {
   laundryLoadsMissing,
 } from "@/lib/validations/laundry-loads";
 import { ENTRY_METHOD_VALUES, SERVICE_TYPES } from "@/lib/constants/service-type";
+import { EMAILS_DONT_MATCH, emailsMatch } from "@/lib/validations/email-confirm";
 
 function createSignupFormSchema(enforceNotice: boolean, requireChecklist = true, allowNoCleanDate = false) {
   return z
@@ -81,8 +82,8 @@ function createSignupFormSchema(enforceNotice: boolean, requireChecklist = true,
      */
     promoCode: z.string().trim().max(64).optional(),
   })
-  .refine((data) => data.email === data.emailConfirm, {
-    message: "Emails don't match",
+  .refine((data) => emailsMatch(data.email, data.emailConfirm), {
+    message: EMAILS_DONT_MATCH,
     path: ["emailConfirm"],
   })
   .refine(
