@@ -24,6 +24,7 @@ import {
   type ResidentialFormData,
 } from "@/lib/validations/residential";
 import { serializeResidentialFormForServer } from "@/lib/validations/residential/serialize";
+import { EMAILS_DONT_MATCH, emailConfirmMismatch } from "@/lib/validations/email-confirm";
 import type { PriceDetails } from "@/lib/validations/bookng-modal";
 import { CUSTOM_QUOTE_RESIDENTIAL_MESSAGE } from "@/lib/pricing/custom-quote-message";
 import type { ArrivalWindowKey } from "@/lib/scheduling/arrival-windows";
@@ -281,15 +282,10 @@ export const ResidentialForm = ({
     }
 
     const result = residentialFormSchema.safeParse(formData);
-    if (result.success) {
-      setErrors({});
-      return true;
-    }
 
-    const fieldErrors = result.error.flatten().fieldErrors as Record<
-      string,
-      string[] | undefined
-    >;
+    const fieldErrors = (
+      result.success ? {} : result.error.flatten().fieldErrors
+    ) as Record<string, string[] | undefined>;
     const stepErrors: Record<string, string[] | undefined> = {};
     let hasError = false;
     fields.forEach((field) => {
@@ -298,6 +294,16 @@ export const ResidentialForm = ({
         hasError = true;
       }
     });
+    // Zod skips the schema's form-level email check while later steps are
+    // still empty, so run it here.
+    if (
+      fields.includes("emailConfirm") &&
+      !stepErrors.emailConfirm &&
+      emailConfirmMismatch(formData.email, formData.emailConfirm)
+    ) {
+      stepErrors.emailConfirm = [EMAILS_DONT_MATCH];
+      hasError = true;
+    }
     setErrors(stepErrors);
     return !hasError;
   };

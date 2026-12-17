@@ -8,7 +8,7 @@ import { insertIssuedJobs } from "@/lib/services/job-execution-contract";
 import { randomUUID } from "crypto";
 import { db } from "@/db";
 import { customers, jobs, properties } from "@/db/schemas";
-import { PricingService } from "@/lib/services/pricing.service";
+import { priceRentalQuote } from "@/lib/services/pricing/rental-price.service";
 import { rentalQuoteRefusal } from "@/lib/pricing/rental-quote-refusal";
 import { buildJobStaffingUpdate } from "@/lib/pricing/apply-job-staffing";
 import { loadHotTubTimeAdditions } from "@/lib/pricing/hot-tub-time";
@@ -19,7 +19,7 @@ import {
   CUSTOM_QUOTE_EXISTING_PROPERTY_MESSAGE,
   LAUNDRY_LOADS_INCOMPLETE_MESSAGE,
 } from "@/lib/pricing/custom-quote-message";
-import { getStartOfTodayEastern } from "@/lib/time/eastern";
+import { getStartOfEasternDay } from "@/lib/time/eastern";
 import {
   getArrivalInstant,
   getDeadlineInstant,
@@ -30,8 +30,8 @@ import {
   recordPromoRedemption,
   resolvePromoCodeForAmount,
 } from "@/lib/services/promo-code.service";
+import { requireServiceableProperty, type Serviceable } from "@/lib/properties/serviceable";
 import { fromZonedTime } from "date-fns-tz";
-import { addDays } from "date-fns";
 import { and, eq, ne } from "drizzle-orm";
 import { issuePropertyChecklist } from "@/lib/services/property-checklists";
 import {
@@ -100,9 +100,9 @@ export type BookOneOffResult =
       status?: number;
     };
 
-type PricedProperty = NonNullable<
+type PricedProperty = Serviceable<NonNullable<
   Awaited<ReturnType<typeof db.query.properties.findFirst>>
->;
+>>;
 
 /** Price a single clean with the shared pricing engine. */
 async function priceOneOffCents(
@@ -170,22 +170,19 @@ async function priceOneOffCents(
   }
   if (scope?.purpose)
     return { ok: false, error: "Move-In and Move-Out cleans require a residential booking." };
-  const pricing = new PricingService();
-  const priceDetails = await pricing.calculatePrice({
-    bedrooms: property.bedCount,
-    bathrooms: Number(property.bathCount),
-    sqft: property.sqFt ?? 0,
-    laundryService: property.laundryType,
-    laundryLoads: property.laundryLoads,
-    hasHotTub: property.hasHotTub,
-    hotTubService: property.hotTubServiceLevel,
-    hotTubDrain: property.hotTubDrain,
-    hotTubDrainCadence: property.hotTubDrainCadence,
-    // Include pet pricing for one-off bookings.
-    petsAllowed: property.petsAllowed,
-    subscriptionMonths: 1,
-    priceOverrideCents: property.priceOverrideCents,
-  } as any);
+  // The shared rental price source. An extra clean is
+  // charged up front at booking, so it is priced on the booking day (the same day
+  // the book page shows), with this unit's live overrides; no drain.
+  const quote = await priceRentalQuote({ property, months: 1 });
+  if (!quote.resolved || quote.resolved.mode === "overrides") {
+    if (quote.refusal) return { ok: false, error: quote.refusal };
+    const amountCents = quote.resolved!.amountCents;
+    if (amountCents === 0)
+      return { ok: false, error: "This unit's agreed price is $0.00. Please contact CleanNami to schedule an extra clean." };
+    return { ok: true, amountCents };
+  }
+  // Engine and legacy modes: today's checks and message order, unchanged.
+  const priceDetails = quote.legacy ?? quote.engine;
 
   if (priceDetails.pricingUnavailable || priceDetails.isCustomQuote) {
     return { ok: false, error: CUSTOM_QUOTE_EXISTING_PROPERTY_MESSAGE };
@@ -211,14 +208,21 @@ async function priceOneOffCents(
   return { ok: true, amountCents };
 }
 
+const UNIT_NOT_ACTIVE = "This unit isn't active yet. Finish its details and activation before booking a clean.";
+
+/** Owner-scoped, and only units that may have jobs (0076: `active`). Draft,
+ * needs-details, ready and archived units are refused before any quote. */
 async function loadOwnedProperty(customerId: string, propertyId: string) {
-  return db.query.properties.findFirst({
+  const property = await db.query.properties.findFirst({
     where: and(
       eq(properties.id, propertyId),
       eq(properties.customerId, customerId),
     ),
     with: { checklistFiles: true },
   });
+  if (!property) return { ok: false as const, error: "Property not found." };
+  if (property.setupStatus !== "active") return { ok: false as const, error: UNIT_NOT_ACTIVE };
+  return { ok: true as const, property: requireServiceableProperty(property) };
 }
 
 /** Dynamic selected-scope preview; owner-scoped, explicit public allowlist. */
@@ -226,8 +230,10 @@ export async function quoteResidentialOneOff(
   customerId: string,
   input: BookOneOffInput,
 ) {
-  const property = await loadOwnedProperty(customerId, input.propertyId);
-  if (!property || property.serviceType !== "residential_one_time")
+  const owned = await loadOwnedProperty(customerId, input.propertyId);
+  if (!owned.ok) return { refused: true, message: owned.error };
+  const { property } = owned;
+  if (property.serviceType !== "residential_one_time")
     return { refused: true, message: "Property not found." };
   const priced = await priceOneOffCents(property, input.cleaningLevel, input);
   return priced.ok && priced.residentialTerms
@@ -260,8 +266,9 @@ export async function previewOneOffPromoCode(
     "pricingVersion" | "hotTub" | "inUnitLaundryLoads" | "purpose"
   >,
 ): Promise<OneOffPromoPreview> {
-  const property = await loadOwnedProperty(customerId, propertyId);
-  if (!property) return { valid: false, message: "Property not found." };
+  const owned = await loadOwnedProperty(customerId, propertyId);
+  if (!owned.ok) return { valid: false, message: owned.error };
+  const { property } = owned;
 
   const priced = await priceOneOffCents(property, cleaningLevel, scope);
   if (!priced.ok) return { valid: false, message: priced.error };
@@ -300,8 +307,9 @@ export async function bookOneOffClean(
   customerId: string,
   input: BookOneOffInput,
 ): Promise<BookOneOffResult> {
-  const property = await loadOwnedProperty(customerId, input.propertyId);
-  if (!property) return { success: false, error: "Property not found." };
+  const owned = await loadOwnedProperty(customerId, input.propertyId);
+  if (!owned.ok) return { success: false, error: owned.error };
+  const { property } = owned;
   if (!conditionReviewIssue(input)) return { success: false, error: "Describe the property's condition." };
   const conditionReview = bookingConditionReview(input);
   if (conditionReview && property.serviceType !== "residential_one_time")
@@ -352,7 +360,7 @@ export async function bookOneOffClean(
       };
     }
 
-    const earliest = addDays(getStartOfTodayEastern(), ONE_OFF_BUFFER_DAYS);
+    const earliest = getStartOfEasternDay(ONE_OFF_BUFFER_DAYS);
     if (arrival < earliest) {
       return {
         success: false,
@@ -550,7 +558,8 @@ export async function bookOneOffClean(
             petsAllowed: property.petsAllowed,
           },
           checkInTime: arrival,
-          subscriptionStart: arrival,
+          // Extra cleans never carry the periodic drain (unchanged).
+          drainDue: false,
           hotTubTimeAdditions,
         });
   } catch (err) {

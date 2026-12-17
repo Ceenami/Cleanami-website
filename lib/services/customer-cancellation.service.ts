@@ -1,4 +1,5 @@
 import "server-only";
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { cancelFinancialJob } from "./payment/rental-finance.service";
 import { readConditionReview } from "@/lib/booking/condition-review";
 import { getExecutionContract } from "./job-execution-contract";
@@ -37,8 +38,8 @@ import { appendJobNote } from "@/lib/jobs/job-notes";
 import { verifySettledPayment } from "./payment/verify-settled-payment";
 import { authorizeRentalCharge } from "./payment/rental-authorization";
 import { freezeRentalCharge } from "./payment/freeze-rental-charge";
-import { buildRentalCharge, readRentalCharge, rentalJobPricingInput, RentalPricingError } from "@/lib/pricing/rental-charge";
-import { rentalQuoteRefusal } from "@/lib/pricing/rental-quote-refusal";
+import { promoAllowed, readRentalCharge, RentalPricingError, type RentalJobAddons } from "@/lib/pricing/rental-charge";
+import { chargeCollectsNothing, priceRentalJob } from "@/lib/services/pricing/rental-price.service";
 import { resolvePromoCodeById, recordPromoRedemption } from "./promo-code.service";
 import { and, eq, gt, inArray, ne } from "drizzle-orm";
 
@@ -81,6 +82,8 @@ type PayAssignment = {
   cleanerId: string;
   urgentBonus: boolean | null;
   frozenHourlyRateCents?: number | null;
+  /** Frozen at assignment by SQL (0081). */
+  frozenPayOverrideCents?: number | null;
   residentialPayTerms?: unknown;
 };
 
@@ -105,6 +108,7 @@ async function createCleanerPayouts(
       role: assignment.role,
       laundryLoads,
       urgentBonus: assignment.urgentBonus,
+      payOverrideCents: assignment.frozenPayOverrideCents ?? null,
     });
     await writer
       .insert(payouts)
@@ -195,7 +199,8 @@ async function chargeCustomerForLateCancel(
 
   const rental = job.serviceType === "vacation_rental_subscription";
   const frozen = rental ? readRentalCharge(job.rentalCharge) : null;
-  if (frozen?.skippedPayment) return false;
+  // Owner/VIP skip or a $0 override: nothing to collect, no PaymentIntent.
+  if (frozen && chargeCollectsNothing(frozen)) return false;
   if (job.paymentIntentId) {
     // Local captured/authorized flags are not proof of current provider truth.
     let intent = await stripe.paymentIntents.retrieve(job.paymentIntentId);
@@ -350,13 +355,14 @@ async function finalizeJobCancellation(
   if (lateCancel && job.serviceType === "vacation_rental_subscription" &&
       !job.paymentIntentId && !readRentalCharge(job.rentalCharge) && job.property &&
       !job.property.customer?.skipPayment && job.jobSource !== "manual") {
-    const input = rentalJobPricingInput(job.property, subscriptionMonths,
-      job.addonsSnapshot as Parameters<typeof rentalJobPricingInput>[2]);
-    const price = await pricingService.calculatePrice(input);
-    const refusal = rentalQuoteRefusal(price, input);
-    if (refusal) throw new RentalPricingError(refusal);
-    const candidate = buildRentalCharge(price, job.addonsSnapshot as Parameters<typeof buildRentalCharge>[1], false);
-    if (job.promoCodeId) {
+    // The shared price source, so the late fee equals what the clean would
+    // have cost under the same engine, legacy column or override rows.
+    const priced = await priceRentalJob({ property: requireServiceableProperty(job.property), months: subscriptionMonths,
+      snapshot: job.addonsSnapshot as RentalJobAddons | null, jobId: job.id, cleanStart: job.checkInTime,
+      hasPromo: !!job.promoCodeId });
+    if (priced.refusal) throw new RentalPricingError(priced.refusal);
+    const candidate = priced.candidate(false);
+    if (job.promoCodeId && promoAllowed(candidate)) {
       const { evaluation } = await resolvePromoCodeById(job.promoCodeId,
         candidate.amountCents, job.property.customer?.email ?? "");
       if (evaluation.valid) {
@@ -431,18 +437,24 @@ async function performJobCancellation(
     serviceType?: string | null;
     rentalCharge?: unknown;
     promoCodeId?: string | null;
+    /** The clean's start: a unit price override applies by its Eastern day. */
+    checkInTime: Date | null;
     cleaners: {
       role: string;
       cleanerId: string;
       urgentBonus: boolean | null;
       frozenHourlyRateCents?: number | null;
+      frozenPayOverrideCents?: number | null;
       residentialPayTerms?: unknown;
     }[];
     property: {
-      bedCount: number;
-      bathCount: string | number;
+      id: string;
+      // Nullable since 0076 (draft units); a job's unit is always complete, and
+      // the one pricing read below narrows it.
+      bedCount: number | null;
+      bathCount: string | number | null;
       sqFt: number | null;
-      laundryType: string;
+      laundryType: string | null;
       laundryLoads: number | null;
       hasHotTub: boolean;
       hotTubServiceLevel: boolean;
@@ -490,7 +502,7 @@ async function performJobCancellation(
           residentialPricing: contract.terms, assignmentTerms: assignment.residentialPayTerms,
           settlement: "late_cancellation", expectedHours: Number(job.expectedHours ?? 0),
           hourlyRateCents: assignment.frozenHourlyRateCents, role: assignment.role,
-          urgentBonus: assignment.urgentBonus,
+          urgentBonus: assignment.urgentBonus, payOverrideCents: null,
         });
     }
     if (!job.property) {
@@ -499,7 +511,7 @@ async function performJobCancellation(
     customerCharged = await chargeCustomerForLateCancel(
       job.id,
       job,
-      job.property,
+      requireServiceableProperty(job.property),
       job.property.customer?.stripeCustomerId ?? null,
       job.property.customer?.skipPayment ?? false,
       subscriptionMonths,

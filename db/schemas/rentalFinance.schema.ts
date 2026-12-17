@@ -11,7 +11,7 @@ export const prepaidEntitlements = pgTable("prepaid_entitlements", {
 }, t => [index("prepaid_owner_property").on(t.customerId, t.propertyId)]);
 export const rentalFinanceContracts = pgTable("rental_finance_contracts", {
   subscriptionId: uuid("subscription_id").primaryKey(), customerId: uuid("customer_id").notNull(),
-  propertyId: uuid("property_id").notNull(), entitlementId: uuid("entitlement_id").notNull(),
+  propertyId: uuid("property_id").notNull(), /** 0077: null only for policy saved_card_no_prepayment. */ entitlementId: uuid("entitlement_id"),
   policy: text("policy").notNull(), createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   reactivationTerms: jsonb("reactivation_terms").$type<{ startDate: string; endDate: string; minimumEndsAt: string; requestId: string; sourceSubscriptionId: string } | null>(),
 }, t => [index("rental_finance_entitlement").on(t.entitlementId)]);

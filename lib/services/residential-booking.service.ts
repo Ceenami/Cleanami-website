@@ -1,4 +1,6 @@
 import "server-only";
+import { activateOnPaidBooking } from "@/lib/services/portfolio/accounts.service";
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { notificationWorkflowCutoff } from "./notifications/workflow-settings";
 import { bookingConditionReview } from "@/lib/booking/condition-review";
 import { createHash } from "node:crypto";
@@ -938,7 +940,7 @@ export async function completeResidentialBooking(
             petsAllowed: form.petsAllowed ?? false,
           },
           checkInTime: quote.arrival,
-          subscriptionStart: quote.arrival,
+          drainDue: false,
           hotTubTimeAdditions,
         });
 
@@ -977,6 +979,8 @@ export async function completeResidentialBooking(
             stripeCustomerId,
             portalAccessEnabled: true,
             updatedAt: new Date(),
+            // A draft/invited account becomes active on its first paid booking.
+            ...activateOnPaidBooking,
           },
         })
         .returning();
@@ -1035,7 +1039,7 @@ export async function completeResidentialBooking(
           addonsSnapshot,
           checklistSnapshot: createChecklistSnapshot(
             {
-              ...property,
+              ...requireServiceableProperty(property),
               useDefaultChecklist: true,
               serviceType: "residential_one_time",
               cleaningLevel: form.cleaningLevel,

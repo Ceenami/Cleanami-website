@@ -140,9 +140,14 @@ export async function markUserNotificationRead(
   return result.length > 0;
 }
 
+/**
+ * Marks the caller's unread notifications read. With `notificationIds`, only
+ * those rows are touched, so items that arrive after the inbox was opened stay
+ * unread; without it, the whole visible inbox is marked.
+ */
 export async function markAllUserNotificationsRead(
   supabaseUserId: string,
-  options?: { email?: string; role?: string }
+  options?: { email?: string; role?: string; notificationIds?: string[] }
 ): Promise<void> {
   const userId = await resolveAppUserId(
     supabaseUserId,
@@ -151,12 +156,15 @@ export async function markAllUserNotificationsRead(
   );
 
   if (!userId) return;
+  const ids = options?.notificationIds;
+  if (ids && ids.length === 0) return;
 
   await db
     .update(notifications)
     .set({ isRead: true })
     .where(
       and(eq(notifications.userId, userId), eq(notifications.isRead, false),
-        or(isNull(notifications.scheduledFor), lte(notifications.scheduledFor, new Date())))
+        or(isNull(notifications.scheduledFor), lte(notifications.scheduledFor, new Date())),
+        ids ? inArray(notifications.id, ids) : undefined)
     );
 }

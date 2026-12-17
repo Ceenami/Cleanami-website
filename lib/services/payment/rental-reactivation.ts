@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { subscriptions } from "@/db/schemas";
 import { eq, sql } from "drizzle-orm";
 import { rows, json, financeContract, entitlement } from "./rental-credit";
-import { RENTAL_FINANCE_POLICY, rentalFinanceReady } from "./rental-finance-settings";
+import { rentalFinanceReady } from "./rental-finance-settings";
 import { thirtyDayMinimum } from "@/lib/subscriptions/minimum";
 import { rentalReactivationEndDate } from "@/lib/subscriptions/rental-finance-policy";
 import { toEasternDateString } from "@/lib/time/eastern";
@@ -36,14 +36,15 @@ export async function reactivateRentalSubscription(subscriptionId: string, actor
     const [property] = rows<{ customer_id: string }>(await tx.execute(sql`select customer_id from properties where id=${contract.property_id}::uuid`));
     if (property.customer_id !== contract.customer_id) throw new RentalFinanceError("Credit cannot transfer to a new property owner");
     if (rows(await tx.execute(sql`select id from subscriptions where property_id=${contract.property_id}::uuid and status::text in('active','paused','pending')`)).length) throw new RentalFinanceError("This property already has a live subscription");
-    const e = (await entitlement(contract.entitlement_id, tx, true))!;
-    if (e.state !== "active" || e.reserved) throw new RentalFinanceError("Resolve held/reserved prepayment before reactivation");
+    // A saved-card contract (later unit) reactivates on the saved card: no entitlement.
+    const e = contract.entitlement_id ? (await entitlement(contract.entitlement_id, tx, true))! : null;
+    if (e && (e.state !== "active" || e.reserved)) throw new RentalFinanceError("Resolve held/reserved prepayment before reactivation");
     const [next] = await tx.insert(subscriptions).values({ customerId: contract.customer_id, propertyId: contract.property_id,
       durationMonths: input.durationMonths, startDate: input.startDate, endDate: input.endDate, status: "active", isFirstCleanPrepaid: false }).returning();
     const terms = { startDate: input.startDate, endDate: input.endDate, minimumEndsAt: minimum.endsAt, requestId: input.requestId, sourceSubscriptionId: subscriptionId };
     await tx.execute(sql`insert into rental_finance_contracts(subscription_id,customer_id,property_id,entitlement_id,policy,reactivation_terms)
-      values(${next.id}::uuid,${contract.customer_id}::uuid,${contract.property_id}::uuid,${e.id}::uuid,${RENTAL_FINANCE_POLICY},${json(terms)})`);
-    await auditFinance(tx, `reactivate:${input.requestId}`, actor, "reactivate_subscription", input.reason, null, e.id, { ...terms, subscriptionId: next.id, durationMonths: input.durationMonths });
+      values(${next.id}::uuid,${contract.customer_id}::uuid,${contract.property_id}::uuid,${e?.id ?? null}::uuid,${contract.policy},${json(terms)})`);
+    await auditFinance(tx, `reactivate:${input.requestId}`, actor, "reactivate_subscription", input.reason, null, e?.id ?? null, { ...terms, subscriptionId: next.id, durationMonths: input.durationMonths });
     return { subscriptionId: next.id, alreadyCreated: false };
   });
 }

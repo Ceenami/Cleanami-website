@@ -6,6 +6,7 @@ import { notifyAdmins } from "@/lib/queries/admin-notifications";
 import { recalculateJobRolesInTransaction } from "@/lib/services/assignment/team-roles";
 import { notifyCleaner } from "@/lib/services/notifications/notify";
 import { assignmentEligibility } from "@/lib/services/assignment/eligibility";
+import { prepareSameBuildingAssignment } from "@/lib/services/assignment/same-building";
 import {
   canCleanerCoverSwap,
   getSwapCandidates,
@@ -423,6 +424,12 @@ export async function acceptSwapOffer(
 
       // The replacement inherits the seat that was vacated; the designations
       // riding on it are re-derived for the new team below.
+      await prepareSameBuildingAssignment(tx, {
+        cleanerId,
+        jobId: swap.jobId,
+        role: original.role,
+        plannedBy: "cleaner-swap",
+      });
       await tx.insert(jobsToCleaners).values({
         jobId: swap.jobId,
         cleanerId,

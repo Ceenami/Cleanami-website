@@ -18,8 +18,7 @@ import { geocodeAddressResult } from "@/lib/services/google-maps/geocoding";
 import { isPointInServiceArea } from "@/lib/google-maps/serviceArea/index.ts";
 import { CUSTOM_QUOTE_BOOKING_MESSAGE } from "@/lib/pricing/custom-quote-message";
 import { LAUNDRY_LOADS_REQUIRED_MESSAGE } from "@/lib/validations/laundry-loads";
-import { getStartOfTodayEastern } from "@/lib/time/eastern";
-import { addDays } from "date-fns";
+import { getStartOfEasternDay } from "@/lib/time/eastern";
 import Stripe from "stripe";
 import { newSignupMinimumPolicy } from "./subscription-minimum.service";
 import { newSignupTermPolicy } from "./subscription-term.service";
@@ -236,10 +235,9 @@ export async function createPaymentIntentForSignup(
   if (!financePolicy && (!(firstCleanDate instanceof Date) || Number.isNaN(firstCleanDate.getTime()))) {
     return { error: "Please select a valid first clean date." };
   }
-  const earliestFirstClean = addDays(
-    getStartOfTodayEastern(),
-    FIRST_CLEAN_BUFFER_DAYS
-  );
+  // Calendar days, so a DST change inside the window still lands on midnight
+  // ET and matches the booking form's calendar-day check.
+  const earliestFirstClean = getStartOfEasternDay(FIRST_CLEAN_BUFFER_DAYS);
   if (!financePolicy && firstCleanDate! < earliestFirstClean) {
     return {
       error: `The first clean must be at least ${FIRST_CLEAN_BUFFER_DAYS} days out. Please choose a later date.`,

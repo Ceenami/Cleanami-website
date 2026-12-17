@@ -8,8 +8,16 @@ type ScheduledJob = {
   serviceType: string | null;
   cleaners: Array<{ cleanerId: string; role: string }>;
 };
-/** Operational warnings, not authorization. Includes only physical working roles. */
-export function scheduleWarnings(rows: ScheduledJob[]): Map<string, string[]> {
+/**
+ * Operational warnings, not authorization. Includes only physical working roles.
+ * `planned` holds `cleanerId:jobId` for every stored same-building window: two jobs that
+ * both carry the cleaner's planned windows were verified by the database as a valid sequence
+ * (one building, >= 10 minutes apart, inside the 9-hour cap), so they raise no warning.
+ */
+export function scheduleWarnings(
+  rows: ScheduledJob[],
+  planned: ReadonlySet<string> = new Set(),
+): Map<string, string[]> {
   const result = new Map<string, string[]>(),
     byCleaner = new Map<string, ScheduledJob[]>();
   for (const job of rows) {
@@ -34,7 +42,7 @@ export function scheduleWarnings(rows: ScheduledJob[]): Map<string, string[]> {
       ? Math.max(earliestFinish, new Date(job.checkOutTime).getTime())
       : earliestFinish;
   }
-  for (const entries of byCleaner.values()) {
+  for (const [cleanerId, entries] of byCleaner) {
     entries.sort(
       (a, b) =>
         new Date(a.checkInTime!).getTime() - new Date(b.checkInTime!).getTime(),
@@ -48,6 +56,12 @@ export function scheduleWarnings(rows: ScheduledJob[]): Map<string, string[]> {
           toEasternDateString(new Date(second.checkInTime!));
         const overlap = end(first) > new Date(second.checkInTime!).getTime();
         if (!sameDay && !overlap) break;
+        if (
+          sameDay &&
+          planned.has(`${cleanerId}:${first.id}`) &&
+          planned.has(`${cleanerId}:${second.id}`)
+        )
+          continue;
         const warning = overlap
           ? "Cleaner has overlapping working assignments"
           : "Cleaner works multiple jobs on this Eastern date (review override)";

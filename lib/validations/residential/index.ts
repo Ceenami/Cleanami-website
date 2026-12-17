@@ -2,6 +2,7 @@ import { z } from "zod";
 import { conditionReviewFields, conditionReviewIssue } from "@/lib/booking/condition-review";
 import { RESIDENTIAL_PURPOSES } from "@/lib/constants/residential-purpose";
 import { ENTRY_METHOD_VALUES } from "@/lib/constants/service-type";
+import { EMAILS_DONT_MATCH, emailsMatch } from "@/lib/validations/email-confirm";
 import {
   ARRIVAL_WINDOW_KEYS,
   getArrivalWindow,
@@ -73,8 +74,8 @@ function buildResidentialFormSchema(enforceNotice: boolean) { return z
     promoCode: z.string().trim().max(64).optional(),
   })
   .refine(conditionReviewIssue, { message: "Describe the property's condition.", path: ["conditionDescription"] })
-  .refine((data) => data.email === data.emailConfirm, {
-    message: "Emails don't match",
+  .refine((data) => emailsMatch(data.email, data.emailConfirm), {
+    message: EMAILS_DONT_MATCH,
     path: ["emailConfirm"],
   })
   .refine((data) => !data.purpose || data.cleaningLevel === "deep", {

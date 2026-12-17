@@ -4,6 +4,7 @@ import { jobs, jobsToCleaners } from "@/db/schemas";
 import { and, eq, sql } from "drizzle-orm";
 import { recalculateJobRolesInTransaction } from "./team-roles";
 import { prioritySchemaReady } from "./priority-settings";
+import { prepareSameBuildingAssignment } from "./same-building";
 import type { AssignmentOffer } from "./offers.service";
 import { assignmentExceptionsReady } from "./exception-settings";
 import type { PriorityMoveApproval } from "./priority-approvals";
@@ -132,6 +133,8 @@ async function commitPriorityMove(tx: Tx, plan: PriorityPlan, accepted: Assignme
     const incumbent = targetMembers.find(x => x.cleanerId === member.cleanerId);
     if (incumbent?.role === member.role) continue;
     if (incumbent) await tx.delete(jobsToCleaners).where(and(eq(jobsToCleaners.jobId,plan.target_job_id),eq(jobsToCleaners.cleanerId,member.cleanerId)));
+    if (plan.target_team.length === 1)
+      await prepareSameBuildingAssignment(tx, { cleanerId: member.cleanerId, jobId: plan.target_job_id, role: member.role, plannedBy: "priority-transition" });
     await tx.insert(jobsToCleaners).values({ jobId: plan.target_job_id, cleanerId: member.cleanerId, role: member.role,
       ...(approval && member.cleanerId === plan.cleaner_id ? {frozenHourlyRateCents:approval.details.rateCents} : {}) });
     if (approval && member.cleanerId === plan.cleaner_id) {

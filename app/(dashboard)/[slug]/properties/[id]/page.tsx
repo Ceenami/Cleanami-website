@@ -6,6 +6,7 @@ import { PropertyDetailesRightColumn } from "@/components/dashbboard/admin/prope
 import { CHECKLISTS_BUCKET, createSignedUrls } from "@/lib/storage/signed-url";
 import { PropertyEditForm } from "@/components/dashbboard/admin/properties/PropertyEditForm";
 import { PropertyCleanerRoster } from "@/components/dashbboard/admin/properties/PropertyCleanerRoster";
+import { PropertyOverridesPanel } from "@/components/dashbboard/admin/properties/PropertyOverridesPanel";
 import { RequestPropertyChangeCard } from "@/components/dashbboard/admin/properties/RequestPropertyChangeCard";
 import PropertyDetailsLeftColumn from "@/components/dashbboard/admin/properties/PropertyDetailsLeftColumn";
 import { PropertyHeader } from "@/components/dashbboard/admin/properties/PropertyHeader";
@@ -16,6 +17,7 @@ import { PropertyChecklistBuilder } from "@/components/checklists/PropertyCheckl
 import { PropertyExclusions } from "@/components/operations/PropertyExclusions";
 import { PropertyAssignmentPolicy } from "@/components/operations/PropertyAssignmentPolicy";
 import { PropertyRestockingSummary } from "@/components/dashbboard/admin/restocking/RestockRequestsPanel";
+import { CalendarFeedPanel } from "@/components/calendar/CalendarFeedPanel";
 
 export default async function Page({
   params,
@@ -133,6 +135,9 @@ export default async function Page({
               <PropertyRestockingSummary propertyId={propertyDetails.id} />
               <PropertyEditForm property={propertyDetails} />
               <PropertyCleanerRoster propertyId={propertyDetails.id} />
+              {propertyDetails.serviceType === "vacation_rental_subscription" && (
+                <PropertyOverridesPanel propertyId={propertyDetails.id} />
+              )}
               <PropertyExclusions propertyId={propertyDetails.id} />
               <PropertyAssignmentPolicy propertyId={propertyDetails.id} />
               <PropertyDetailesRightColumn
@@ -158,6 +163,8 @@ export default async function Page({
       <ChecklistViewer title="Current property checklist" residential={propertyDetails.serviceType === "residential_one_time"}
         endpoint={`/api/properties/${id}/checklist-view${showAdminControls ? "" : "?ownerScope=1"}`} />
       <PrepaymentBalance propertyId={id} admin={showAdminControls} />
+      {/* Client-only; the API checks admin or ownership of this unit. */}
+      {propertyDetails.serviceType === "vacation_rental_subscription" && <CalendarFeedPanel propertyId={id} />}
       {propertyDetails.serviceType !== "residential_one_time" && (
         <PropertyChecklistBuilder propertyId={id} admin={showAdminControls} />
       )}

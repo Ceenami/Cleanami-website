@@ -1,4 +1,5 @@
 import "server-only";
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { financialCancellationKinds } from "@/lib/services/payment/rental-finance-labels";
 import type { RoomPhotosMap } from "@/lib/cleaner/evidence";
 import { effectiveChecklist } from "@/lib/services/effective-checklist";
@@ -260,6 +261,7 @@ export async function getCleanerJobDetail(
         hourlyRateCents:
           assignment.frozenHourlyRateCents ??
           assignment.cleaner?.hourlyRateCents,
+        payOverrideCents: assignment.frozenPayOverrideCents ?? null,
         arrivalDelayMinutes,
         latePenaltyReason: lateEvent
           ? `${lateEvent.eventType.replace("_", " ")} (${lateEvent.notes ?? "reliability event"})`
@@ -289,7 +291,7 @@ export async function getCleanerJobDetail(
       ),
     property: property
       ? {
-          bedCount: property.bedCount,
+          bedCount: requireServiceableProperty(property).bedCount,
           bathCount: Number(property.bathCount),
           latitude:
             property.latitude == null ? null : Number(property.latitude),

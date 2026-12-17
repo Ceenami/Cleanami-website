@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { properties } from "@/db/schemas";
 import { getCustomerAuth } from "@/lib/customer-auth";
-import { PricingService } from "@/lib/services/pricing.service";
+import { priceRentalQuote } from "@/lib/services/pricing/rental-price.service";
 import { OneOffCleanBooking } from "@/components/customer/OneOffCleanBooking";
 import { toPublicResidentialQuote } from "@/lib/pricing/residential";
 import { evaluateResidentialSale } from "@/lib/pricing/residential-sales";
@@ -20,9 +20,7 @@ export default async function BookOneOffPage() {
     where: eq(properties.customerId, customerId),
   });
 
-  const pricing = new PricingService();
-  // Priced one property at a time. The first call populates the shared rules
-  // cache, so the rest are pure computation — and concurrent DB reads here
+  // Priced one property at a time (sequential awaits): concurrent DB reads here
   // would risk the pooler-pipelining hang described in db/index.ts.
   const items = [];
   for (const p of props) {
@@ -51,31 +49,22 @@ export default async function BookOneOffPage() {
       });
       continue;
     }
-    const pd = await pricing.calculatePrice({
-      bedrooms: p.bedCount,
-      bathrooms: Number(p.bathCount),
-      sqft: p.sqFt ?? 0,
-      laundryService: p.laundryType,
-      laundryLoads: p.laundryLoads,
-      hasHotTub: p.hasHotTub,
-      hotTubService: p.hotTubServiceLevel,
-      hotTubDrain: p.hotTubDrain,
-      hotTubDrainCadence: p.hotTubDrainCadence,
-      // must match what `priceOneOffCents` will actually charge, or
-      // the customer is quoted one number and billed another.
-      petsAllowed: p.petsAllowed,
-      subscriptionMonths: 1,
-      priceOverrideCents: p.priceOverrideCents,
-    } as any);
-    // A home is offered arrival windows, and which ones fit the operating day
-    // depends on how long the clean takes. Same inputs the public residential
-    // flow uses, so the window list the customer sees here matches the one
-    // they would have seen there.
+    // The same price source `priceOneOffCents` charges from,
+    // with this unit's live overrides, on the booking day.
+    let price: number | null = null;
+    if (p.bedCount != null && p.bathCount != null && p.laundryType != null) {
+      const quote = await priceRentalQuote({ property: { ...p, bedCount: p.bedCount, bathCount: p.bathCount, laundryType: p.laundryType }, months: 1 });
+      if (quote.resolved?.mode === "overrides") {
+        price = quote.refusal || quote.resolved.amountCents === 0 ? null : quote.resolved.amountCents / 100;
+      } else {
+        const pd = quote.legacy ?? quote.engine;
+        price = pd.pricingUnavailable || pd.isCustomQuote ? null : pd.totalPerClean;
+      }
+    }
     items.push({
       id: p.id,
       address: p.address,
-      price:
-        pd.pricingUnavailable || pd.isCustomQuote ? null : pd.totalPerClean,
+      price,
       serviceType: p.serviceType,
       residentialOptions: [],
     });

@@ -1,3 +1,4 @@
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import type { Property } from "@/db/schemas/properties.schema";
 import {
   DEFAULT_CHECKLIST_ITEMS,
@@ -291,7 +292,7 @@ export function validateEvidenceComplete(
 
   const log = evidence.checklistLog as ChecklistLogPayload | null;
   const roomPhotos = log?.roomPhotos ?? {};
-  const requirements = getRoomPhotoRequirements(property);
+  const requirements = getRoomPhotoRequirements(requireServiceableProperty(property));
   missing.push(...getMissingPhotoRequirements(requirements, roomPhotos));
 
   if (

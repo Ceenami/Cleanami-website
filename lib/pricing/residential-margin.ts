@@ -101,6 +101,7 @@ export function calculateResidentialMargin(job: MarginJob) {
                 laundryLoads: job.addonsSnapshot?.laundryLoads,
                 urgentBonus: worker.urgentBonus,
                 arrivalDelayMinutes: job.evidencePacket?.arrivalDelayMinutes,
+                payOverrideCents: null,
               }).total * 100,
             )),
         0,

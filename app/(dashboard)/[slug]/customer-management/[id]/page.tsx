@@ -8,6 +8,7 @@ import { EditCustomerCard } from "@/components/dashbboard/admin/customer-managem
 import { ClipboardListIcon, CreditCardIcon, DollarSign, House, SparkleIcon } from "lucide-react";
 import Link from "next/link";
 import { getCustomerDetails } from "@/lib/queries/customers";
+import { AdminPortfolioPanel } from "@/components/dashbboard/admin/portfolio/AdminPortfolioPanel";
 
 
 export default async function Page({
@@ -33,6 +34,9 @@ export default async function Page({
         email={customerDetails.email}
         phone={customerDetails.phone}
       />
+
+      {/* Client-only, admin-guarded APIs. */}
+      <AdminPortfolioPanel customerId={customerDetails.id} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         <div className="bg-white p-6 rounded-lg shadow-md">

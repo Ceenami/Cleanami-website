@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { getUserNotificationsBySupabaseId, markAllUserNotificationsRead } from "@/lib/queries/user-notifications";
 import { isAdminRole } from "@/lib/auth/roles";
@@ -35,7 +36,11 @@ export async function GET() {
   }
 }
 
-export async function PATCH() {
+// Optional body: `{ ids }` limits the write to the items the admin saw when the
+// bell opened. No body keeps the original "mark all read" behaviour.
+const markReadBody = z.object({ ids: z.array(z.guid()).max(200) }).strict();
+
+export async function PATCH(request: NextRequest) {
   try {
     const supabase = await createClient();
     const { data } = await supabase.auth.getClaims();
@@ -52,7 +57,23 @@ export async function PATCH() {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    await markAllUserNotificationsRead(claims.sub, { email, role: userRole });
+    let notificationIds: string[] | undefined;
+    const raw = await request.text();
+    if (raw.trim()) {
+      let json: unknown;
+      try {
+        json = JSON.parse(raw);
+      } catch {
+        return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+      }
+      const parsed = markReadBody.safeParse(json);
+      if (!parsed.success) {
+        return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+      }
+      notificationIds = [...new Set(parsed.data.ids)];
+    }
+
+    await markAllUserNotificationsRead(claims.sub, { email, role: userRole, notificationIds });
 
     return NextResponse.json({ success: true });
   } catch (error) {

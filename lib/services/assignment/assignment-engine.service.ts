@@ -13,6 +13,7 @@ import {
 import { notifyCleaner } from "@/lib/services/notifications/notify";
 import { sendCleanerAssignmentEmail } from "@/lib/services/email.service";
 import { hasScheduleConflict } from "@/lib/services/assignment/schedule-conflict";
+import { prepareSameBuildingAssignment } from "@/lib/services/assignment/same-building";
 import { filterCandidatesBySubmittedAvailability } from "@/lib/services/assignment/submitted-availability";
 import { notifyAdmins } from "@/lib/queries/admin-notifications";
 import {
@@ -411,6 +412,14 @@ export async function assignJob(job: {
 
       for (const member of team) {
         const isLaundryLead = laundryLead?.cleanerId === member.cleanerId;
+        // Same-building day: store the planned windows the guards verify.
+        if (team.length === 1)
+          await prepareSameBuildingAssignment(tx, {
+            cleanerId: member.cleanerId,
+            jobId: job.id,
+            role: isLaundryLead ? "laundry_lead" : "primary",
+            plannedBy: "assignment-engine",
+          });
         await tx.insert(jobsToCleaners).values({
           jobId: job.id,
           cleanerId: member.cleanerId,
@@ -521,7 +530,10 @@ export async function runAssignmentEngine(): Promise<AssignmentSummary> {
   };
 
   const unassigned = await db.query.jobs.findMany({
-    where: and(eq(jobs.status, "unassigned"), gt(jobs.checkInTime, new Date())),
+    // N-Q09: an archived unit's remaining jobs wait for an admin decision;
+    // the engine never offers them. Only active units are staffed.
+    where: and(eq(jobs.status, "unassigned"), gt(jobs.checkInTime, new Date()),
+      sql`(${jobs.propertyId} is null or exists (select 1 from properties p where p.id = ${jobs.propertyId} and p.setup_status = 'active'))`),
     columns: {
       id: true,
       propertyId: true,

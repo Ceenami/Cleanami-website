@@ -45,6 +45,7 @@ export const Step1CustomerInfo = ({
           value={formData.emailConfirm || ""}
           onChange={handleChange}
           error={!!errors.emailConfirm}
+          errorMessage={errors.emailConfirm?.[0]}
         />
       </div>
       <FormField

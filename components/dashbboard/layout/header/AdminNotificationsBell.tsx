@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import { Bell, Loader2, X } from "lucide-react";
@@ -14,10 +14,48 @@ export function AdminNotificationsBell() {
   const isAdmin = userRole === "admin" || userRole === "super_admin";
 
   const [open, setOpen] = useState(false);
-  const { data, isLoading: initialLoading, isFetching: refreshing, isError, refetch, markRead } =
+  // Unread items present when the panel opened. They are marked read on open
+  // but stay highlighted until the panel closes, so the admin can see what's new.
+  const [newAtOpen, setNewAtOpen] = useState<ReadonlySet<string>>(new Set());
+  const [markWhenLoaded, setMarkWhenLoaded] = useState(false);
+  const { data, isLoading: initialLoading, isFetching: refreshing, isError, refetch, markRead, markSeen } =
     useNotificationInbox("admin", isAdmin);
   const notifications = data?.notifications ?? [];
   const unreadCount = data?.unreadCount ?? 0;
+
+  function markPresentUnread(list: { id: string; isRead: boolean }[]) {
+    const ids = list.filter((n) => !n.isRead).map((n) => n.id);
+    setNewAtOpen(new Set(ids));
+    if (ids.length > 0) {
+      markSeen.mutate(ids); // refetches when settled
+    } else {
+      refetch();
+    }
+  }
+
+  function openPanel() {
+    setOpen(true);
+    if (data) {
+      markPresentUnread(data.notifications);
+    } else {
+      // Opened before the first load finished: mark what the first load shows.
+      setMarkWhenLoaded(true);
+    }
+  }
+
+  function closePanel() {
+    setOpen(false);
+    setMarkWhenLoaded(false);
+    setNewAtOpen(new Set());
+  }
+
+  useEffect(() => {
+    if (!open || !markWhenLoaded || !data) return;
+    setMarkWhenLoaded(false);
+    markPresentUnread(data.notifications);
+    // markPresentUnread is recreated each render; open/flag/data are the triggers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, markWhenLoaded, data]);
 
   if (!isAdmin) {
     return null;
@@ -37,10 +75,7 @@ export function AdminNotificationsBell() {
     <>
       <button
         type="button"
-        onClick={() => {
-          setOpen(true);
-          refetch();
-        }}
+        onClick={openPanel}
         className="relative text-gray-500 hover:text-gray-700"
         aria-label="Notifications"
       >
@@ -58,7 +93,7 @@ export function AdminNotificationsBell() {
             type="button"
             className="absolute inset-0 bg-black/30"
             aria-label="Close notifications"
-            onClick={() => setOpen(false)}
+            onClick={closePanel}
           />
           <aside className="relative flex h-full w-full max-w-sm flex-col bg-white shadow-xl">
             <div className="flex items-center justify-between border-b px-4 py-4">
@@ -72,7 +107,7 @@ export function AdminNotificationsBell() {
               </div>
               <button
                 type="button"
-                onClick={() => setOpen(false)}
+                onClick={closePanel}
                 className="rounded-full p-1 text-gray-500 hover:bg-gray-100"
               >
                 <X className="h-5 w-5" />
@@ -95,6 +130,7 @@ export function AdminNotificationsBell() {
             <div className="flex-1 overflow-y-auto">
               {isError && <p role="alert" className="p-4 text-sm text-red-600">Could not load notifications. <button type="button" className="underline" onClick={() => refetch()}>Retry</button></p>}
               {markRead.isError && <p role="alert" className="p-4 text-sm text-red-600">{markRead.error.message}</p>}
+              {markSeen.isError && <p role="alert" className="p-4 text-sm text-red-600">{markSeen.error.message}</p>}
               {initialLoading && notifications.length === 0 ? (
                 <p className="p-4 text-sm text-gray-500">Loading…</p>
               ) : notifications.length === 0 && !isError ? (
@@ -106,7 +142,7 @@ export function AdminNotificationsBell() {
                   {notifications.map((n) => (
                     <li
                       key={n.id}
-                      className={cn("px-4 py-3", !n.isRead && "bg-teal-50")}
+                      className={cn("px-4 py-3", (!n.isRead || newAtOpen.has(n.id)) && "bg-teal-50")}
                     >
                       <p className="text-sm font-semibold text-gray-900">
                         {n.title}
@@ -120,7 +156,7 @@ export function AdminNotificationsBell() {
                       {n.url && (
                         <Link
                           href={n.url as Route}
-                          onClick={() => setOpen(false)}
+                          onClick={closePanel}
                           className="mt-1 inline-block text-xs font-semibold text-teal-600 hover:underline"
                         >
                           View

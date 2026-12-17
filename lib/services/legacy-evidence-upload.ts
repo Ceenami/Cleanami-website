@@ -1,4 +1,5 @@
 import "server-only";
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { and, eq } from "drizzle-orm";
@@ -71,7 +72,7 @@ async function locked<T>(jobId: string, cleanerId: string, work: (
     const [property] = await tx.select().from(properties).where(eq(properties.id, job.propertyId!));
     if (!property) throw new LegacyUploadError("Property not found", 404);
     const rooms = isChecklistSnapshot(job.checklistSnapshot) && job.checklistSnapshot.photoRequirements
-      ? job.checklistSnapshot.photoRequirements : getRoomPhotoRequirements(property);
+      ? job.checklistSnapshot.photoRequirements : getRoomPhotoRequirements(requireServiceableProperty(property));
     return work(tx, packet, rooms.map(room => room.roomKey));
   });
 }

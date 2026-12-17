@@ -144,6 +144,7 @@ export async function getSwapCandidates(
         checkInTime: job.checkInTime,
         expectedHours: job.expectedHours,
         excludeJobId: jobId,
+        replacing: [originalCleanerId],
       })
     ) {
       rejected.conflict += 1;

@@ -162,6 +162,7 @@ export async function settleExecutionJob(
         hourlyRateCents: a.frozenHourlyRateCents ?? a.cleaner.hourlyRateCents,
         role: a.role, laundryLoads: job.addonsSnapshot?.laundryLoads,
         urgentBonus: a.urgentBonus, arrivalDelayMinutes: delay,
+        payOverrideCents: a.frozenPayOverrideCents ?? null,
       });
       await tx.insert(jobOperationAudit).values({
         jobId,
@@ -284,6 +285,7 @@ export async function settleExecutionJob(
           laundryLoads: job.addonsSnapshot?.laundryLoads,
           urgentBonus: a.urgentBonus,
           arrivalDelayMinutes: delay,
+          payOverrideCents: a.frozenPayOverrideCents ?? null,
         });
         await tx
           .insert(payouts)

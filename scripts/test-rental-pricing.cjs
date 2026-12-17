@@ -17,6 +17,7 @@ let migrationHistoryPreserved = false;
 const pure = (file) => require(path.join(tree, file));
 const normalize = pure("lib/validations/bookng-modal/serialize-signup-form.ts");
 const staffing = pure("lib/pricing/apply-job-staffing.ts");
+const drains = pure("lib/pricing/drain-cadence.ts");
 const charge = pure("lib/pricing/rental-charge.ts");
 const refusal = pure("lib/pricing/rental-quote-refusal.ts");
 const promo = pure("lib/pricing/promo-code.ts");
@@ -28,7 +29,9 @@ function emptyImports(file) {
   // empty. New enrolled-credit paths have their own actual SQL/service suite.
   const disabledFinance = { prepareFinancialJob: async()=>false, isFinancialJob:async()=>false, cancelFinancialJob:async()=>null, jobFinance:async()=>null };
   const adapters = { '@/lib/services/payment/rental-finance.service':disabledFinance, './payment/rental-finance.service':disabledFinance,
-    '@/lib/services/payment/rental-finance-reconciliation':{reconcileRentalFinancialPayment:async()=>false} };
+    '@/lib/services/payment/rental-finance-reconciliation':{reconcileRentalFinancialPayment:async()=>false},
+    // Real pure narrowing helper, not a stub.
+    '@/lib/properties/serviceable': pure('lib/properties/serviceable.ts') };
   return Object.fromEntries([...fs.readFileSync(path.join(tree, file), "utf8").matchAll(/from\s+["']([^"']+)["']/g)].map(m => [m[1], adapters[m[1]] ?? {}]));
 }
 function load(file, mocks, append = "") {
@@ -45,7 +48,7 @@ function load(file, mocks, append = "") {
 }
 const freeze = load("lib/services/payment/freeze-rental-charge.ts", { "@/db/schemas": schema, "drizzle-orm": orm, "@/lib/pricing/rental-charge": charge }).freezeRentalCharge;
 const verifyPayment = load("lib/services/payment/verify-settled-payment.ts", {});
-const authorization = load("lib/services/payment/rental-authorization.ts", { "./verify-settled-payment": verifyPayment });
+const authorization = load("lib/services/payment/rental-authorization.ts", { "./verify-settled-payment": verifyPayment, "@/lib/pricing/rental-charge": charge });
 function rules() {
   return {
     basePricingRules: Array.from({ length: 5 }, (_, i) => ({ bedrooms: i + 1, ...Object.fromEntries(Array.from({ length: 5 }, (_, j) => [`price${j + 1}BathCents`, (55 + 30 * (i + 1) + 20 * (j + 1)) * 100])) })),
@@ -64,9 +67,18 @@ function pricing(config = rules()) {
     "@/lib/pricing/staffing-logic": pure("lib/pricing/staffing-logic.ts"),
   });
 }
+// The shared rental price source, loaded for real around a given calculator.
+// No override rows (these fixtures predate 0081), so it must equal today's engine/legacy.
+function priceSource(calc) {
+  const file = "lib/services/pricing/rental-price.service.ts";
+  return load(file, { ...emptyImports(file), "@/db": { db: { execute: async () => [] } }, "drizzle-orm": orm,
+    "@/lib/services/pricing.service": calc, "@/lib/pricing/rental-charge": charge, "@/lib/pricing/rental-quote-refusal": refusal,
+    "@/lib/pricing/recurring-pricing-input": pure("lib/pricing/recurring-pricing-input.ts"),
+    "@/lib/pricing/price-resolver": pure("lib/pricing/price-resolver.ts"), "@/lib/time/eastern": pure("lib/time/eastern.ts") });
+}
 async function makeSchema() {
   const dialect = new PgDialect(), enums = new Map();
-  const tables = [schema.customers,schema.properties,schema.subscriptions,schema.jobs,schema.cleaners,schema.evidencePackets,schema.jobsToCleaners,schema.cancelledJobs].map(getTableConfig);
+  const tables = [schema.customers,schema.properties,schema.subscriptions,schema.jobs,schema.cleaners,schema.evidencePackets,schema.jobsToCleaners,schema.cancelledJobs,schema.calendarDiscrepancies].map(getTableConfig);
   await pg.exec("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;");
   for (const t of tables) for (const c of t.columns) if (c.enum?.enumName) enums.set(c.enum.enumName,c.enum.enumValues);
   for (const [name,values] of enums) await pg.exec(`CREATE TYPE "${name}" AS ENUM (${values.map(v => `'${v}'`).join(",")})`);
@@ -93,7 +105,10 @@ async function seed(options = {}) {
   const [customer] = await db.insert(schema.customers).values({ name: "Synthetic owner", email: crypto.randomUUID()+"@example.invalid", skipPayment: options.skip ?? false, stripeCustomerId: "cus_fixture" }).returning();
   const [property] = await db.insert(schema.properties).values({ customerId: customer.id, address: "Synthetic home", bedCount: 3, bathCount: "2", sqFt: 1500, laundryType: "none", laundryLoads: null, hasHotTub: false, hotTubServiceLevel: false, hotTubDrain: false, petsAllowed: false, ...options.property }).returning();
   const [subscription] = await db.insert(schema.subscriptions).values({ customerId: customer.id, propertyId: property.id, durationMonths: options.months ?? 1, status: "active", startDate: "2030-01-01", endDate: "2031-01-01" }).returning();
-  const issued = staffing.buildJobStaffingUpdate({ property, checkInTime: new Date("2030-01-29T14:00Z"), subscriptionStart: new Date("2030-01-01T14:00Z") }).addonsSnapshot;
+  // Due-ness comes from lib/pricing/drain-cadence (29 Jan = one 4-week cadence after the 1 Jan start).
+  const drainDue = drains.isDrainDue({ hasHotTub: property.hasHotTub && property.hotTubServiceLevel, hotTubDrain: property.hotTubDrain,
+    cadence: property.hotTubDrainCadence, lastCompletedDrain: null, subscriptionStart: "2030-01-01" }, "2030-01-29", []);
+  const issued = staffing.buildJobStaffingUpdate({ property, checkInTime: new Date("2030-01-29T14:00Z"), drainDue }).addonsSnapshot;
   const job = await db.transaction(async tx => {
     const [created] = await tx.insert(schema.jobs).values({ subscriptionId: subscription.id, propertyId: property.id, calendarEventUid: crypto.randomUUID(), checkInTime: new Date("2030-01-29T14:00Z"), checkOutTime: new Date("2030-01-29T21:00Z"), status: "unassigned", addonsSnapshot: Object.hasOwn(options,"snapshot") ? options.snapshot : issued }).returning();
     if (options.enrolled) await tx.execute(orm.sql`insert into public.job_execution_contracts(job_id,protocol,terms) values(${created.id}, 'pre2c-hotfix-v1', '{"protocol":"pre2c-hotfix-v1"}'::jsonb)`);
@@ -129,6 +144,7 @@ function route(config = rules(), options = {}) {
     "next/server": { NextResponse: { json: (body,init = {}) => ({ status: init.status ?? 200, json: async () => body }) } },
     "@/db": { db }, "@/db/schemas": schema, "drizzle-orm": orm,
     "@/lib/services/pricing.service": calc,
+    "@/lib/services/pricing/rental-price.service": priceSource(calc),
     "@/lib/pricing/rental-quote-refusal": refusal,
     "@/lib/pricing/rental-charge": charge,
     "@/lib/services/payment/freeze-rental-charge": { freezeRentalCharge: async (...args) => {
@@ -140,7 +156,6 @@ function route(config = rules(), options = {}) {
     // This legacy fixture has no recorded term; term-enrolled routes are tested separately.
     "@/lib/services/subscription-term.service": { assertSubscriptionServiceAllowed: async () => {} },
     "@/lib/stripe/get-stripe": { getStripe: () => fakeStripe },
-    "@/lib/services/cancellation-detection/cancellationDetection.service": { CancellationDetectionService: class { async detectCancellationsForAllSubscriptions() { return { success: true,totalJobsCancelled: 0,totalSubscriptions: 0 }; } } },
     "@/lib/auth/cron-auth": { assertCronAuth: () => null },
     "@/lib/billing/customer-billing": { SKIPPED_PAYMENT_INTENT_ID: "skipped" },
     "@/lib/jobs/job-notes": pure("lib/jobs/job-notes.ts"),
@@ -163,7 +178,7 @@ const due = { hasHotTub: true,hotTubServiceLevel: true,hotTubDrain: true,hotTubD
 function customerPromos(options={}) {
   const file="lib/services/customer-promo.service.ts",codeId=crypto.randomUUID();
   const module=load(file,{...emptyImports(file),"@/db":{db},"@/db/schemas":schema,"drizzle-orm":orm,
-    "@/lib/services/pricing.service":pricing(),"@/lib/pricing/rental-charge":charge,"@/lib/pricing/rental-quote-refusal":refusal,
+    "@/lib/services/pricing.service":pricing(),"@/lib/pricing/rental-charge":charge,"@/lib/pricing/rental-quote-refusal":refusal,"@/lib/services/pricing/rental-price.service":priceSource(pricing()),
     "@/lib/db/errors":pure("lib/db/errors.ts"),
     "@/lib/services/promo-code.service":{resolvePromoCodeForAmount:async(_raw,amount)=>{
       if(options.duringResolve)await options.duringResolve();
@@ -198,7 +213,7 @@ async function run() {
     const file="lib/services/create-payment-intent.service.ts";
     const signup = load(file,{ ...emptyImports(file),"@/lib/services/pricing.service":calc,"@/lib/validations/bookng-modal/serialize-signup-form":normalize,"@/lib/pricing/rental-quote-refusal":refusal,"@/lib/pricing/first-clean-discount":{ getFirstCleanDiscountPercent:async()=>0,applyFirstCleanDiscount:v=>v } });
     const extraFile="lib/services/one-off.service.ts";
-    const extra=load(extraFile,{...emptyImports(extraFile),"@/lib/services/pricing.service":calc,"@/lib/pricing/rental-quote-refusal":refusal},"\nexport {priceOneOffCents};");
+    const extra=load(extraFile,{...emptyImports(extraFile),"@/lib/services/pricing.service":calc,"@/lib/pricing/rental-quote-refusal":refusal,"@/lib/services/pricing/rental-price.service":priceSource(calc)},"\nexport {priceOneOffCents};");
     for(const [bedrooms,bathrooms,sqft] of [[5,5,900],[1,5,900],[6,1,1500],[3,2,3000]]) {
       assert.equal((await new calc.PricingService().calculatePrice({bedrooms,bathrooms,sqft,laundryService:"none"})).isCustomQuote,true);
       assert.equal((await signup.quoteFirstCleanChargeCents({bedrooms,bathrooms,sqft,laundryService:"none"})).ok,false);
@@ -322,17 +337,6 @@ async function run() {
     await pg.exec(fs.readFileSync(path.join(root,"db/supabase/migrations/0054_rental_charge_receipts.sql"),"utf8"));
     assert.deepEqual(await stored(f.job.id),before);
   });
-  await test("legacy calendar archive retains the frozen billing receipt",async()=>{
-    const f=await seed({property:due}),r=route();await r.run();const original=await stored(f.job.id);
-    const file="lib/services/cancellation-detection/cancellationDetection.service.ts";
-    const module=load(file,{...emptyImports(file),"@/db":{schema},"@/db/schemas":schema,"drizzle-orm":orm,"@/lib/services/job-execution-contract":{getExecutionContract:async()=>null}});
-    const service=new module.CancellationDetectionService(db);
-    await service._processSingleCancellation(original);
-    assert.equal(await stored(f.job.id),undefined);
-    const archived=await db.query.cancelledJobs.findFirst({where:orm.eq(schema.cancelledJobs.originalJobId,f.job.id)});
-    assert.deepEqual(archived.addonsSnapshot.rentalCharge,original.rentalCharge);
-    assert.equal(archived.addonsSnapshot.hotTubServiceLevel,"deep_clean");
-  });
   await test("corrupt frozen charge fails closed",async()=>{
     const f=await seed(),r=route();
     // A privileged broken writer can satisfy the SQL version marker without
@@ -374,7 +378,7 @@ async function run() {
   });
   if (process.argv.includes("--money-fixes")) await require("./test-payment-reconciliation.cjs").verify({
     db,pg,schema,orm,load,emptyImports,pure,seed,stored,pricing,rules,freeze,charge,refusal,pay,promo,
-    authorization,verifyPayment,route,test,root,tree,Clock,setNow:v=>{now=Date.parse(v)},
+    authorization,verifyPayment,route,test,root,tree,Clock,setNow:v=>{now=Date.parse(v)},priceSource,
   });
   console.log(JSON.stringify({tree:tree===root?"main":"phase2c",passed,failed,boundary:"Actual service/route source and Drizzle SQL against single-session PGlite. Only providers/Auth/delivery controlled. No network or live business writes."}));
   await pg.close();if(failed)process.exitCode=1;

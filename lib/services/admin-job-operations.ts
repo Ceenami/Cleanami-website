@@ -7,6 +7,7 @@ import { getPaymentDisplay } from "@/lib/constants/payment-status";
 import { isChecklistSnapshot } from "@/lib/cleaner/checklist-snapshot";
 import { jobOperationsWarning } from "@/lib/jobs/operations-status";
 import { scheduleWarnings } from "@/lib/jobs/schedule-warnings";
+import { plannedPairs } from "./assignment/same-building";
 import { recordedAssignmentSource } from "@/lib/jobs/assignment-audit";
 import type { AdminJobOperations } from "@/lib/jobs/admin-job-summary";
 import { readOfferCoverage, offerSchemaReady } from "./assignment/offers.service";
@@ -108,7 +109,15 @@ export async function loadAdminJobOperations(
           with: { cleaners: { columns: { cleanerId: true, role: true } } },
         })
       : [];
-  const conflicts = scheduleWarnings(neighbors);
+  const conflicts = scheduleWarnings(
+    neighbors,
+    times.length
+      ? await plannedPairs(db, workingIds, {
+          from: new Date(Math.min(...times) - 2 * 86_400_000),
+          to: new Date(Math.max(...times) + 2 * 86_400_000),
+        })
+      : new Set<string>(),
+  );
   const offerWarnings = new Map<string, string[]>();
   if (offerSchemaReady()) for (const job of rows) {
     if (!["assigned", "unassigned"].includes(job.status ?? "")) continue;

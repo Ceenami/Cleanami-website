@@ -275,6 +275,14 @@ async function run() {
     delete require.cache[require.resolve("../lib/services/sms.service.ts")];
     const { sendSms } = require("../lib/services/sms.service.ts");
     await db.update(schema.cleaners).set({ phone: consent.phone }).where(eq(schema.cleaners.id, a.id));
+    // Without a declared SMS environment nothing is sent, even with consent.
+    delete process.env.SMS_ENVIRONMENT; delete process.env.SMS_TEST_RECIPIENTS;
+    consent = { ...consent, canSend: true };
+    assert.equal(await sendSms(consent.phone, "Synthetic reminder", { cleanerId: a.id }), false);
+    assert.equal(providerCalls.length, 0); assert.equal(attempts.at(-1).status, "skipped");
+    // Test environment with both numbers allowlisted, so the checks below are consent and current number.
+    process.env.SMS_ENVIRONMENT = "test"; process.env.SMS_TEST_RECIPIENTS = "+12025550123,+12025550124";
+    consent = { ...consent, canSend: false };
     assert.equal(await sendSms(consent.phone, "Synthetic reminder", { cleanerId: a.id }), false);
     assert.equal(providerCalls.length, 0); assert.equal(attempts.at(-1).status, "skipped");
     consent = { ...consent, canSend: true };
@@ -286,7 +294,7 @@ async function run() {
     assert.equal(await sendSms(consent.phone, "Synthetic reminder", { cleanerId: a.id }), false);
     assert.equal(attempts.at(-1).status, "failed");
     Module._load = restrictedLoad;
-    for (const key of ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER"]) delete process.env[key];
+    for (const key of ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER", "SMS_ENVIRONMENT", "SMS_TEST_RECIPIENTS"]) delete process.env[key];
   });
   console.log(`${passed}/${passed} availability checks passed; in-memory PostgreSQL, network blocked, mocked channels. Advisory locking/concurrency and provider delivery require separate verification.`);
 }

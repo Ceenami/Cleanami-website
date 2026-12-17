@@ -86,6 +86,7 @@ export const R1YourDetails = ({
             type="email"
             autoComplete="off"
             aria-invalid={!!errors.emailConfirm}
+            aria-describedby={errors.emailConfirm ? "emailConfirm-error" : undefined}
             placeholder="jane@example.com"
             value={formData.emailConfirm ?? ""}
             onChange={(e) => set({ emailConfirm: e.target.value })}
@@ -94,6 +95,11 @@ export const R1YourDetails = ({
             }`}
             required
           />
+          {errors.emailConfirm ? (
+            <p id="emailConfirm-error" role="alert" className="mt-1 text-sm text-red-600">
+              {errors.emailConfirm[0]}
+            </p>
+          ) : null}
         </div>
       </div>
 

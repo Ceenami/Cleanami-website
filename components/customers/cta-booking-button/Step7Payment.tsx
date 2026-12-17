@@ -12,6 +12,7 @@ import { isServiceUnavailableMessage } from '@/lib/env/messages';
 import { getStripe } from '@/lib/stripe/client';
 import { THIRTY_DAY_MINIMUM } from '@/lib/subscriptions/minimum';
 import { PURCHASE_DATE_START } from '@/lib/subscriptions/purchase-start';
+import { RENTAL_FIRST_CLEAN_CONSENT } from "@/lib/billing/rental-consent";
 
 const stripePromise = getStripe();
 
@@ -251,7 +252,7 @@ export const Step7Payment = ({
                     const response = await fetch("/api/payment/accept-rental-terms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clientSecret, accepted: true }) });
                     if (!response.ok) throw Error("Could not record your payment agreement. Please retry before paying.");
                   } : undefined}
-                  consentText={financePolicy ? "I authorize CleanNami to save this payment method and charge accepted scheduled-clean amounts after completion, and the full scheduled price for customer cancellations less than 24 hours before start. At least 24 hours before start there is no late fee. This purchase funds first-clean credit for this property, preserved on cancellation/rescheduling or term end; late fees are separate. Standard refunds require an approved exception. Changed scope requiring extra payment will be presented for approval." : undefined} />
+                  consentText={financePolicy ? RENTAL_FIRST_CLEAN_CONSENT : undefined} />
               </Elements>
             </>
           ) : (

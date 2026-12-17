@@ -6,13 +6,20 @@ import { getSessionRole } from "@/lib/auth/server-roles";
 import { getCustomerAuth } from "@/lib/customer-auth";
 import { CustomerJobList } from "@/components/customer/CustomerJobList";
 import { toCustomerJobListItem } from "@/lib/customer/job-list";
+import { CalendarReviewPanel } from "@/components/calendar/CalendarReviewPanel";
+import { SameBuildingPanel } from "@/components/dashbboard/admin/job-oversight/SameBuildingPanel";
+import { CustomerPortfolioCalendar } from "@/components/customer/CustomerPortfolioCalendar";
+import Link from "next/link";
 
 export default async function Page({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { slug } = await params;
+  const { view } = await searchParams;
   // This route is shared by /admin and /customer. Resolve role before the
   // server-side prefetch: the API scopes customer data, but this direct query
   // otherwise serialises every job into a customer's RSC payload.
@@ -35,8 +42,18 @@ export default async function Page({
     customerId = resolvedCustomerId;
   }
 
-  if (customerId)
+  if (customerId) {
+    // The calendar is client-only and reads the customer-scoped API;
+    // the list keeps its scoped prefetch. Nothing else enters this payload.
+    const calendar = view === "calendar";
+    const tab = (active: boolean) => `whitespace-nowrap px-4 py-3 text-sm font-medium ${active ? "border-b-2 border-teal-500 text-teal-700" : "text-gray-600 hover:text-gray-800"}`;
     return (
+      <div className="space-y-4">
+        <nav aria-label="Schedule views" className="flex border-b border-gray-200">
+          <Link href="?view=list" aria-current={!calendar ? "page" : undefined} className={tab(!calendar)}>List</Link>
+          <Link href="?view=calendar" aria-current={calendar ? "page" : undefined} className={tab(calendar)}>Calendar</Link>
+        </nav>
+        {calendar ? <CustomerPortfolioCalendar /> : (
       <PrefetchedInfinitePage
         queryKey={["customer-job-list"]}
         queryFn={async () => {
@@ -54,14 +71,23 @@ export default async function Page({
       >
         <CustomerJobList />
       </PrefetchedInfinitePage>
+        )}
+      </div>
     );
+  }
 
   return (
-    <PrefetchedInfinitePage
-      queryKey={["job-oversight"]}
-      queryFn={() => getJobsWithDetails({ page: 1, limit: 10, customerId, includeRestockCounts: true })}
-    >
-      <JobOversightPageClient isAdmin={isAdmin} />
-    </PrefetchedInfinitePage>
+    <div className="space-y-6">
+      {/* Client-only, admin-guarded API; nothing added to the SSR payload. */}
+      {isAdmin && <CalendarReviewPanel scope="admin" />}
+      {/* Same-building switch; client-only, admin-guarded API. */}
+      {isAdmin && <SameBuildingPanel isSuperAdmin={userRole === "super_admin"} />}
+      <PrefetchedInfinitePage
+        queryKey={["job-oversight"]}
+        queryFn={() => getJobsWithDetails({ page: 1, limit: 10, customerId, includeRestockCounts: true })}
+      >
+        <JobOversightPageClient isAdmin={isAdmin} />
+      </PrefetchedInfinitePage>
+    </div>
   );
 }

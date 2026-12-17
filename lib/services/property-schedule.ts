@@ -8,6 +8,7 @@ import {
   jobEvidenceDrafts,
   jobScheduleRevisions,
   jobScheduleNotices,
+  calendarJobLinks,
   jobs,
   jobsToCleaners,
   notifications,
@@ -16,6 +17,7 @@ import {
 import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import * as ical from "node-ical";
 import { getEventCompositeUid } from "./iCal/ical.service";
+import { eventKey, rawKeyFromComposite } from "@/lib/calendar/events";
 import {
   normalizedPropertyTimes,
   planPropertySchedules,
@@ -24,6 +26,9 @@ import {
   type SchedulePlan,
 } from "@/lib/jobs/property-schedule";
 import { sendPushToCleaner } from "./push.service";
+import { plannedPairs, revalidateSameBuildingJob } from "./assignment/same-building";
+import { releaseJobForSchedule } from "./assignment/release-for-schedule";
+import { notifyAdmins } from "@/lib/queries/admin-notifications";
 
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type Property = typeof properties.$inferSelect;
@@ -127,6 +132,13 @@ async function snapshot(
     .select()
     .from(jobEvidenceDrafts)
     .where(inArray(jobEvidenceDrafts.jobId, ids));
+  // A job moved or re-matched by calendar sync keeps its frozen composite
+  // UID; its current reservation identity is the link's raw key.
+  const links = await database
+    .select({ jobId: calendarJobLinks.jobId, rawKey: calendarJobLinks.rawKey })
+    .from(calendarJobLinks)
+    .where(inArray(calendarJobLinks.jobId, ids));
+  const linkKey = new Map(links.map((l) => [l.jobId, l.rawKey]));
   const overridden = await database
     .select({ jobId: jobScheduleRevisions.jobId })
     .from(jobScheduleRevisions)
@@ -153,9 +165,35 @@ async function snapshot(
       .map((d) => d.jobId),
   ]);
   return {
-    candidates: rows.map((j) => ({ ...j, hasEvidence: evidence.has(j.id) })),
+    candidates: rows.map((j) => ({ ...j, hasEvidence: evidence.has(j.id),
+      calendarKey: linkKey.get(j.id) ?? (j.jobSource === "ical" && j.calendarEventUid ? rawKeyFromComposite(j.calendarEventUid) : null) })),
     overrides: new Set(overridden.map((r) => r.jobId)),
   };
+}
+
+/**
+ * Lets the planner find a booking that calendar sync moved or re-matched.
+ * Its frozen composite UID no longer names the current event, so it is also looked
+ * up by its link's reservation key. Unmoved bookings resolve exactly as before.
+ */
+function aliasLinkedBookings(
+  calendar: Map<string, CalendarScheduleEntry>,
+  candidates: { calendarEventUid: string | null; calendarKey: string | null }[],
+) {
+  const byKey = new Map<string, CalendarScheduleEntry>();
+  for (const entry of calendar.values()) {
+    // calendarEntries() stores the parsed VEvent; the planner's type only names dates.
+    const { uid, recurrenceid } = entry.event as { uid?: unknown; recurrenceid?: unknown };
+    if (typeof uid !== "string") continue;
+    byKey.set(eventKey(uid.trim(), recurrenceid instanceof Date ? recurrenceid.toISOString() : ""), entry);
+  }
+  const out = new Map(calendar);
+  for (const job of candidates) {
+    if (!job.calendarEventUid || !job.calendarKey || out.has(job.calendarEventUid)) continue;
+    const entry = byKey.get(job.calendarKey);
+    if (entry) out.set(job.calendarEventUid, entry);
+  }
+  return out;
 }
 
 function token(property: Property, plan: SchedulePlan) {
@@ -192,7 +230,7 @@ export async function preparePropertySchedule(
       !current.overrides.has(j.id),
   );
   const calendar = needsFeed
-    ? await calendarEntries(property.iCalUrl)
+    ? aliasLinkedBookings(await calendarEntries(property.iCalUrl), current.candidates)
     : new Map<string, CalendarScheduleEntry>();
   let plan: SchedulePlan;
   try {
@@ -222,8 +260,9 @@ export async function savePropertySchedule(input: {
   actor: string;
 }) {
   const { property, patch, prepared, actor } = input;
+  const released = new Map<string, string>();
   try {
-    return await db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       await tx.execute(sql`SET LOCAL lock_timeout = '3s'`);
       const [fresh] = await tx
         .select()
@@ -250,7 +289,7 @@ export async function savePropertySchedule(input: {
           after: prepared.after,
           jobs: current.candidates,
           overrides: current.overrides,
-          calendar: prepared.calendar,
+          calendar: aliasLinkedBookings(prepared.calendar, current.candidates),
           now,
         });
       } catch (error) {
@@ -301,6 +340,14 @@ export async function savePropertySchedule(input: {
             )
         : [];
       const proposed = new Map(plan.changes.map((c) => [c.jobId, c]));
+      // Same-building days are checked by re-planning below, not by this overlap test.
+      const changeTimes = plan.changes.flatMap((c) => [Date.parse(c.start), Date.parse(c.deadline)]).filter(Number.isFinite);
+      const planned = changeTimes.length
+        ? await plannedPairs(tx, cleanerIds, {
+            from: new Date(Math.min(...changeTimes) - 2 * 86_400_000),
+            to: new Date(Math.max(...changeTimes) + 2 * 86_400_000),
+          })
+        : new Set<string>();
       for (const change of plan.changes) {
         const start = Date.parse(change.start),
           end = start + Number(change.expectedHours) * 3600000;
@@ -311,7 +358,9 @@ export async function savePropertySchedule(input: {
             if (
               other.cleanerId !== assignment.cleanerId ||
               other.job.id === change.jobId ||
-              !other.job.checkInTime
+              !other.job.checkInTime ||
+              (planned.has(`${assignment.cleanerId}:${change.jobId}`) &&
+                planned.has(`${assignment.cleanerId}:${other.job.id}`))
             )
               return false;
             const otherStart = proposed.has(other.job.id)
@@ -334,6 +383,34 @@ export async function savePropertySchedule(input: {
         .set(patch)
         .where(eq(properties.id, property.id));
       for (const change of plan.changes) {
+        // Re-plan a same-building day with the new times; if it no longer fits, release
+        // only this job (N-C4) and let the engine re-offer it. Other days are untouched.
+        const sameBuilding = await revalidateSameBuildingJob(tx, {
+          jobId: change.jobId,
+          proposed: { checkInTime: new Date(change.start), checkOutTime: new Date(change.deadline) },
+          plannedBy: actor,
+        });
+        if (sameBuilding.infeasible.length) {
+          const [current] = await tx.select({ status: jobs.status }).from(jobs).where(eq(jobs.id, change.jobId));
+          const short = `same_building_day_infeasible: ${sameBuilding.infeasible.map((i) => i.reason).join(", ")}`;
+          await releaseJobForSchedule(tx, {
+            jobId: change.jobId,
+            status: current?.status ?? null,
+            assignments: assignments
+              .filter((a) => a.jobId === change.jobId)
+              .map((a) => ({ cleanerId: a.cleanerId, role: a.role })),
+            actor,
+            offerReason: "property_schedule",
+            runReason: "property_schedule_ineligible",
+            source: "property_schedule",
+            short,
+            context: {
+              from: { start: change.beforeStart, deadline: change.beforeDeadline },
+              to: { start: change.start, deadline: change.deadline },
+            },
+          });
+          released.set(change.jobId, short);
+        }
         // Inserting the revision validates and applies its times through a trigger.
         const [revision] = await tx
           .insert(jobScheduleRevisions)
@@ -366,8 +443,11 @@ export async function savePropertySchedule(input: {
             timeStyle: "short",
             timeZone: "America/New_York",
           });
-        const title = "Booking time updated";
-        const message = `Your clean at ${fresh.address} has changed from ${when(change.beforeStart)} to ${when(change.start)} Eastern. Finish by ${when(change.deadline)} Eastern.`;
+        const wasReleased = released.has(change.jobId);
+        const title = wasReleased ? "Removed from a rescheduled clean" : "Booking time updated";
+        const message = wasReleased
+          ? `The clean at ${fresh.address} moved from ${when(change.beforeStart)} to ${when(change.start)} Eastern (finish by ${when(change.deadline)}). It no longer fits your day, so you were released from it. No action is needed.`
+          : `Your clean at ${fresh.address} has changed from ${when(change.beforeStart)} to ${when(change.start)} Eastern. Finish by ${when(change.deadline)} Eastern.`;
         for (const assignment of assignments.filter(
           (a) => a.jobId === change.jobId,
         )) {
@@ -407,8 +487,23 @@ export async function savePropertySchedule(input: {
         propertyId: property.id,
         updatedBookings: plan.changes.length,
         preservedBookings: plan.preserved.length,
+        releasedBookings: [...released.keys()],
       };
     });
+    for (const [jobId, reason] of released) {
+      try {
+        await notifyAdmins({
+          type: "assignment",
+          jobId,
+          url: `/admin/job-oversight/${jobId}`,
+          title: "Property time change released a cleaner",
+          message: `${property.address}: the new property times no longer fit the assigned cleaner's same-building day (${reason}). The job is being re-offered.`,
+        });
+      } catch {
+        console.warn("[property schedule] admin notification unavailable", { jobId });
+      }
+    }
+    return result;
   } catch (error) {
     if (error instanceof ScheduleUpdateError) throw error;
     console.error("[property schedule] Transaction rolled back", error);

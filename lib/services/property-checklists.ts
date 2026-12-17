@@ -1,4 +1,5 @@
 import "server-only";
+import { requireServiceableProperty } from "@/lib/properties/serviceable";
 import { effectiveChecklist } from "./effective-checklist";
 import { db } from "@/db";
 import {
@@ -136,10 +137,12 @@ export async function issuePropertyChecklist(
   files: IssuedChecklistFile[],
   reader: ChecklistReader = db,
 ): Promise<ChecklistSnapshot> {
-  const actualProperty = await reader.query.properties.findFirst({
+  const found = await reader.query.properties.findFirst({
     where: eq(properties.id, property.id),
   });
-  if (!actualProperty) throw new Error("Property not found");
+  if (!found) throw new Error("Property not found");
+  // Issuing work needs the unit's facts (drafts may lack them).
+  const actualProperty = requireServiceableProperty(found);
   const photoRequirements = getRoomPhotoRequirements(actualProperty);
   const policy = await reader.query.propertyAssignmentPolicy.findFirst({
     where: eq(propertyAssignmentPolicy.propertyId, property.id),
@@ -214,17 +217,18 @@ export async function ensureIssuedChecklist(
   // Older issued snapshots did not freeze room requirements. Preserve their
   // original JSON; retain the established read fallback without rewriting history.
   if (isChecklistSnapshot(existing)) {
-    const originalProperty = await db.query.properties.findFirst({ where: eq(properties.id, property.id) });
-    if (!originalProperty) throw new Error("Property not found");
+    const foundOriginal = await db.query.properties.findFirst({ where: eq(properties.id, property.id) });
+    if (!foundOriginal) throw new Error("Property not found");
+    const originalProperty = requireServiceableProperty(foundOriginal);
     return { ...existing, photoRequirements: getRoomPhotoRequirements(originalProperty) };
   }
   const candidate = isChecklistSnapshot(existing)
     ? {
         ...existing,
         photoRequirements: getRoomPhotoRequirements(
-          (await db.query.properties.findFirst({
+          requireServiceableProperty((await db.query.properties.findFirst({
             where: eq(properties.id, property.id),
-          }))!,
+          }))!),
         ),
       }
     : await issuePropertyChecklist(property, files);

@@ -2,7 +2,6 @@ import {
   calculateJobStaffing,
   type HotTubTimeAdditions,
 } from "@/lib/pricing/staffing-logic";
-import { differenceInDays, startOfDay } from "date-fns";
 
 export type JobStaffingProperty = {
   bedCount: number;
@@ -24,35 +23,16 @@ export type JobStaffingProperty = {
   petsAllowed: boolean;
 };
 
-export function isHotTubDeepCleanDue(
-  jobDate: Date,
-  subscriptionStartDate: Date,
-  cadence: string | null | undefined
-): boolean {
-  if (!cadence) return false;
-
-  const job = startOfDay(jobDate);
-  const start = startOfDay(subscriptionStartDate);
-  const diffDays = Math.abs(differenceInDays(job, start));
-
-  const cadenceDays: Record<string, number> = {
-    "4_weeks": 28,
-    "6_weeks": 42,
-    "2_months": 56,
-    "3_months": 84,
-    "4_months": 112,
-  };
-
-  const days = cadenceDays[cadence] ?? 0;
-  if (days === 0) return false;
-
-  return diffDays > 0 && diffDays % days < 7;
-}
-
 export function buildJobStaffingUpdate(input: {
   property: JobStaffingProperty;
   checkInTime: Date;
-  subscriptionStart: Date;
+  /**
+   * Due-ness comes from the caller (lib/pricing/drain-cadence for calendar
+   * jobs; false for extra/manual cleans; the job's own frozen value on recalculation).
+   * The old subscription-start window (`days % cadence < 7`) is gone: it made two
+   * consecutive turnovers due and ignored completed drains.
+   */
+  drainDue: boolean;
   existingSnapshot?: Record<string, unknown> | null;
   /** From `loadHotTubTimeAdditions()`; omit to use the built-in defaults. */
   hotTubTimeAdditions?: HotTubTimeAdditions | null;
@@ -64,13 +44,7 @@ export function buildJobStaffingUpdate(input: {
     laundryType: input.property.laundryType,
     hotTubServiceLevel: input.property.hotTubServiceLevel,
     hotTubTimeAdditions: input.hotTubTimeAdditions,
-    hotTubDeepClean: input.property.hotTubServiceLevel
-      ? isHotTubDeepCleanDue(
-          input.checkInTime,
-          input.subscriptionStart,
-          input.property.hotTubDrainCadence
-        )
-      : false,
+    hotTubDeepClean: input.property.hotTubServiceLevel ? input.drainDue : false,
   });
 
   const existingSnapshot = input.existingSnapshot ?? {
