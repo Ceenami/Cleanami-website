@@ -23,7 +23,26 @@ interface ResumeData {
   priceDetails: PriceDetails | null;
 }
 
-export const SignupModal = () => {
+const DEFAULT_TRIGGER_CLASS =
+  "px-6 py-3 bg-brand text-white font-semibold rounded-lg shadow-md hover:bg-brand/60 focus:outline-none focus:ring-2 focus:ring-teal-400 focus:ring-opacity-75 transition-transform transform hover:scale-105";
+
+interface SignupModalProps {
+  /**
+   * Opens on this service's wizard instead of the service question. It goes
+   * through the same choice as a click on the question, after the saved-form
+   * check, so a different saved form still asks before it is replaced.
+   * Ignored when the service question is switched off.
+   */
+  initialService?: ServiceType;
+  triggerLabel?: string;
+  triggerClassName?: string;
+}
+
+export const SignupModal = ({
+  initialService,
+  triggerLabel = "Get Your Price Now!",
+  triggerClassName = DEFAULT_TRIGGER_CLASS,
+}: SignupModalProps = {}) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [showResumeVerification, setShowResumeVerification] = useState(false);
   const [resumeSessionId, setResumeSessionId] = useState<string | null>(null);
@@ -33,6 +52,7 @@ export const SignupModal = () => {
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [isReplacingSession, setIsReplacingSession] = useState(false);
   const sessionRead = useRef(0);
+  const preselect = useRef<ServiceType | null>(null);
 
   /**
    * `null` shows the service question, including for returning visitors.
@@ -104,6 +124,7 @@ export const SignupModal = () => {
     setShowResumeVerification(false);
     setResumeSessionId(null);
     sessionRead.current += 1;
+    preselect.current = null;
   }, [isReplacingSession]);
 
   const readSavedSession = useCallback(async () => {
@@ -141,10 +162,11 @@ export const SignupModal = () => {
     setIsModalOpen(true);
     setResumeData(null);
     if (serviceTypeChoiceEnabled) {
+      preselect.current = initialService ?? null;
       setServiceType(null);
       void readSavedSession();
     }
-  }, [serviceTypeChoiceEnabled, readSavedSession]);
+  }, [serviceTypeChoiceEnabled, readSavedSession, initialService]);
 
   /** Going back does not discard anything. Replacement needs an explicit choice. */
   const handleChangeServiceType = useCallback(() => {
@@ -153,10 +175,19 @@ export const SignupModal = () => {
     void readSavedSession();
   }, [readSavedSession]);
 
-  const selectService = (selected: ServiceType) => {
+  const selectService = useCallback((selected: ServiceType) => {
     if (savedService && savedService !== selected) setPendingService(selected);
     else setServiceType(selected);
-  };
+  }, [savedService]);
+
+  // An entry point's service is chosen once the saved-form check has finished.
+  useEffect(() => {
+    const service = preselect.current;
+    if (!service || !isModalOpen || showResumeVerification || serviceType !== null) return;
+    if (isRoutingSession || sessionError || pendingService) return;
+    preselect.current = null;
+    selectService(service);
+  }, [isModalOpen, showResumeVerification, serviceType, isRoutingSession, sessionError, pendingService, selectService]);
 
   const replaceSavedSession = async () => {
     if (!pendingService || isReplacingSession) return;
@@ -184,9 +215,9 @@ export const SignupModal = () => {
     <>
       <button
         onClick={handleOpen}
-        className="px-6 py-3 bg-brand text-white font-semibold rounded-lg shadow-md hover:bg-brand/60 focus:outline-none focus:ring-2 focus:ring-teal-400 focus:ring-opacity-75 transition-transform transform hover:scale-105"
+        className={triggerClassName}
       >
-        Get Your Price Now!
+        {triggerLabel}
       </button>
 
       {/* Resume Verification Modal */}
