@@ -7,6 +7,7 @@ import { priceRentalQuote } from "@/lib/services/pricing/rental-price.service";
 import { OneOffCleanBooking } from "@/components/customer/OneOffCleanBooking";
 import { toPublicResidentialQuote } from "@/lib/pricing/residential";
 import { evaluateResidentialSale } from "@/lib/pricing/residential-sales";
+import { isPromoCodesEnabled } from "@/lib/services/promo-code.service";
 
 export default async function BookOneOffPage() {
   const { customerId, error } = await getCustomerAuth();
@@ -70,6 +71,8 @@ export default async function BookOneOffPage() {
     });
   }
 
+  const promoCodesEnabled = await isPromoCodesEnabled();
+
   return (
     <div className="mx-auto max-w-2xl p-4 sm:p-6 lg:p-8">
       <h1 className="text-2xl font-bold text-gray-900">Book a one-off clean</h1>
@@ -78,7 +81,10 @@ export default async function BookOneOffPage() {
         front to your card on file. No subscription commitment.
       </p>
       <div className="mt-6">
-        <OneOffCleanBooking properties={items} />
+        <OneOffCleanBooking
+          properties={items}
+          promoCodesEnabled={promoCodesEnabled}
+        />
       </div>
     </div>
   );

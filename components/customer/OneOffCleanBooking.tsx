@@ -43,8 +43,10 @@ const serviceTypeLabel = (value: string) =>
 
 export function OneOffCleanBooking({
   properties,
+  promoCodesEnabled = true,
 }: {
   properties: PropertyItem[];
+  promoCodesEnabled?: boolean;
 }) {
   const router = useRouter();
   const [propertyId, setPropertyId] = useState(properties[0]?.id ?? "");
@@ -510,8 +512,7 @@ export function OneOffCleanBooking({
         </>
       )}
 
-      {undiscountedDollars != null &&
-        residentialQuote?.ruleVersion !== "residential-v2" && (
+      {promoCodesEnabled && undiscountedDollars != null && (
           <div>
             <label className="block text-sm font-medium text-gray-700">
               Promo code{" "}

@@ -48,6 +48,7 @@ export type ResidentialV1Terms = {
   nominalLaborCents: number;
   laborOnlyProfitCents: number;
 };
+import { MIN_CHARGE_CENTS } from "./promo-code";
 import type { ConditionReview } from "@/lib/booking/condition-review";
 export type ResidentialV2Terms = Omit<
   ResidentialV1Terms,
@@ -59,6 +60,12 @@ export type ResidentialV2Terms = Omit<
   conditionReview?: ConditionReview;
   /** Pinned provider request decoration; absent on historical checkout attempts. */
   receiptFieldsVersion?: 1;
+  /** Pinned promo on a checkout attempt; absent on historical/undiscounted attempts. */
+  promo?: {
+    promoCodeId: string;
+    code: string;
+    discountCents: number;
+  };
   input: ResidentialV2Input;
   teamSize: 1 | 2 | 3;
   operationalHours: number;
@@ -330,8 +337,20 @@ export function buildResidentialJobStaffing(
   ) {
     throw new Error("Residential snapshot amount mismatch");
   }
-  if (terms.ruleVersion === V2_RULE_VERSION && promoDiscountCents > 0)
-    throw new Error("Residential v2 discount policy is not approved");
+  if (terms.ruleVersion === V2_RULE_VERSION) {
+    if (
+      promoDiscountCents > 0 &&
+      promoDiscountCents > terms.amountCents - MIN_CHARGE_CENTS
+    ) {
+      throw new Error("Residential v2 promo exceeds minimum charge");
+    }
+    if (compedCents > 0 && amountChargedCents > 0) {
+      throw new Error("Residential v2 partial comp is not supported");
+    }
+    if (compedCents === 0 && amountChargedCents < MIN_CHARGE_CENTS) {
+      throw new Error("Residential v2 charge is below minimum");
+    }
+  }
   const v2 = terms.ruleVersion === V2_RULE_VERSION ? terms : null;
   const requiresManualStaffing = v2
     ? residentialV2ReviewReasons(v2.model).length > 0

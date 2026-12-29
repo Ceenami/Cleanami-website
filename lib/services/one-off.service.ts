@@ -30,6 +30,7 @@ import {
   recordPromoRedemption,
   resolvePromoCodeForAmount,
 } from "@/lib/services/promo-code.service";
+import { normalizePromoCode } from "@/lib/pricing/promo-code";
 import { requireServiceableProperty, type Serviceable } from "@/lib/properties/serviceable";
 import { fromZonedTime } from "date-fns-tz";
 import { and, eq, ne } from "drizzle-orm";
@@ -272,12 +273,6 @@ export async function previewOneOffPromoCode(
 
   const priced = await priceOneOffCents(property, cleaningLevel, scope);
   if (!priced.ok) return { valid: false, message: priced.error };
-  if (priced.residentialTerms?.ruleVersion === "residential-v2")
-    return {
-      valid: false,
-      message:
-        "Promotions are unavailable for this residential pricing version.",
-    };
 
   const customer = await db.query.customers.findFirst({
     where: eq(customers.id, customerId),
@@ -422,16 +417,41 @@ export async function bookOneOffClean(
 
   // Comped accounts can book without a card.
   const skipPayment = customer?.skipPayment === true;
-  if (
-    acceptedCheckout &&
-    acceptedCheckout.amountChargedCents !== (skipPayment ? 0 : amountCents)
-  )
-    return {
-      success: false,
-      status: 409,
-      error:
-        "Billing terms changed after payment started. Contact CleanNami before retrying.",
-    };
+  const submittedPromoCode = input.promoCode?.trim() ?? "";
+  let chargeAmountCents = amountCents;
+  let appliedPromo: {
+    promoCodeId: string;
+    code: string;
+    discountCents: number;
+  } | null = null;
+
+  if (acceptedCheckout) {
+    const acceptedPromo = acceptedCheckout.terms.promo ?? null;
+    const normalizedSubmitted = submittedPromoCode
+      ? normalizePromoCode(submittedPromoCode)
+      : "";
+    if (normalizedSubmitted !== (acceptedPromo?.code ?? "")) {
+      return {
+        success: false,
+        status: 409,
+        error:
+          "Promo code changed after payment started. Review the existing booking or contact CleanNami before retrying.",
+      };
+    }
+    appliedPromo = acceptedPromo;
+    chargeAmountCents = amountCents - (acceptedPromo?.discountCents ?? 0);
+    if (
+      acceptedCheckout.amountChargedCents !==
+      (skipPayment ? 0 : chargeAmountCents)
+    ) {
+      return {
+        success: false,
+        status: 409,
+        error:
+          "Billing terms changed after payment started. Contact CleanNami before retrying.",
+      };
+    }
+  }
 
   const stripe = getStripe();
   let trackingIntent: Stripe.PaymentIntent | undefined;
@@ -481,30 +501,21 @@ export async function bookOneOffClean(
     }
   }
 
-  // Resolve promotional pricing before payment.
-  const submittedPromoCode = input.promoCode?.trim() ?? "";
-  if (
-    submittedPromoCode &&
-    priced.residentialTerms?.ruleVersion === "residential-v2"
-  )
-    return {
-      success: false,
-      error: "Promotions are unavailable for this residential pricing version.",
-    };
-  let chargeAmountCents = amountCents;
-  let appliedPromo: {
-    promoCodeId: string;
-    code: string;
-    discountCents: number;
-  } | null = null;
-
-  if (submittedPromoCode) {
+  // Resolve promotional pricing before payment. Accepted checkouts recover
+  // their pinned promo above so turning off the switch never strands recovery.
+  if (!acceptedCheckout && submittedPromoCode) {
+    if (skipPayment) {
+      return {
+        success: false,
+        error: "Promo codes cannot be applied to comped bookings.",
+      };
+    }
     let resolved;
     try {
       resolved = await resolvePromoCodeForAmount(
         submittedPromoCode,
         amountCents,
-        customer.email ?? "",
+        customer?.email ?? "",
       );
     } catch (err) {
       console.error("[bookOneOffClean] promo code lookup failed", err);
@@ -645,8 +656,8 @@ export async function bookOneOffClean(
         cleanDate: input.date,
         arrivalWindow: arrivalWindow ?? "",
         amountCents: skipPayment ? 0 : chargeAmountCents,
-        promoCode: null,
-        promoDiscountCents: 0,
+        promoCode: appliedPromo?.code ?? null,
+        promoDiscountCents: appliedPromo?.discountCents ?? 0,
       });
       checkoutAttempt = await prepareResidentialCheckout({
         slotKey: residentialCheckoutSlot("portal", [
@@ -655,7 +666,9 @@ export async function bookOneOffClean(
           input.date,
         ]),
         requestIdentity,
-        terms: priced.residentialTerms,
+        terms: appliedPromo
+          ? { ...priced.residentialTerms, promo: appliedPromo }
+          : priced.residentialTerms,
         amountChargedCents: skipPayment ? 0 : chargeAmountCents,
       });
     } catch (error) {

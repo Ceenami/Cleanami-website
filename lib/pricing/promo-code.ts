@@ -28,6 +28,7 @@ export type PromoCodeRules = {
 };
 
 export type PromoRejectionReason =
+  | "disabled"
   | "not_found"
   | "inactive"
   | "not_started"
@@ -53,6 +54,7 @@ export function normalizePromoCode(input: string): string {
 }
 
 export const REJECTION_MESSAGES: Record<PromoRejectionReason, string> = {
+  disabled: "Promo codes are currently unavailable.",
   not_found: "That promo code is not valid.",
   inactive: "That promo code is no longer active.",
   not_started: "That promo code is not active yet.",

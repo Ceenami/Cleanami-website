@@ -9,12 +9,30 @@ import {
   buildResidentialJobStaffing,
   type ResidentialV2Terms,
 } from "@/lib/pricing/residential";
+import { MIN_CHARGE_CENTS } from "@/lib/pricing/promo-code";
 import { readResidentialSnapshot } from "@/lib/pricing/residential-v2/contracts";
 import type Stripe from "stripe";
 
 type Attempt = typeof attempts.$inferSelect;
 function assertReceiptVersion(terms: ResidentialV2Terms) {
   if (terms.receiptFieldsVersion !== undefined && terms.receiptFieldsVersion !== 1) throw new Error("Unsupported checkout receipt version");
+}
+function checkoutPromoDiscountCents(terms: ResidentialV2Terms): number {
+  if (terms.promo === undefined) return 0;
+  if (
+    !terms.promo ||
+    typeof terms.promo !== "object" ||
+    typeof terms.promo.promoCodeId !== "string" ||
+    !terms.promo.promoCodeId.trim() ||
+    typeof terms.promo.code !== "string" ||
+    !terms.promo.code.trim() ||
+    !Number.isSafeInteger(terms.promo.discountCents) ||
+    terms.promo.discountCents <= 0 ||
+    terms.promo.discountCents > terms.amountCents - MIN_CHARGE_CENTS
+  ) {
+    throw new Error("Corrupt checkout promo terms");
+  }
+  return terms.promo.discountCents;
 }
 export class ResidentialCheckoutReviewRequired extends Error {}
 export const residentialCheckoutSlot = (
@@ -42,12 +60,15 @@ export async function loadReusableResidentialCheckout(slotKey: string) {
   if (saved?.status === "canceled") return null;
   if (attempt.terms.ruleVersion !== "residential-v2")
     throw new Error("Corrupt checkout version");
+  const promoDiscountCents = checkoutPromoDiscountCents(attempt.terms);
+  const compedCents =
+    attempt.terms.amountCents - attempt.amountChargedCents - promoDiscountCents;
   readResidentialSnapshot(
     buildResidentialJobStaffing(
       attempt.terms,
       attempt.amountChargedCents,
-      0,
-      attempt.terms.amountCents - attempt.amountChargedCents,
+      promoDiscountCents,
+      compedCents,
     ).addonsSnapshot,
   );
   return attempt;
@@ -62,19 +83,28 @@ export async function prepareResidentialCheckout(input: {
   requestIdentity: string;
   terms: ResidentialV2Terms;
   amountChargedCents: number;
+  stripe?: Stripe;
 }): Promise<Attempt> {
   readConditionReview(input.terms);
+  const promoDiscountCents = checkoutPromoDiscountCents(input.terms);
+  const compedCents =
+    input.terms.amountCents - input.amountChargedCents - promoDiscountCents;
+  const validPaid =
+    compedCents === 0 && input.amountChargedCents >= MIN_CHARGE_CENTS;
+  const validComp = input.amountChargedCents === 0 && compedCents > 0;
   if (
     input.terms.ruleVersion !== "residential-v2" ||
-    (input.amountChargedCents !== 0 &&
-      input.amountChargedCents !== input.terms.amountCents)
+    !Number.isSafeInteger(input.amountChargedCents) ||
+    input.amountChargedCents < 0 ||
+    compedCents < 0 ||
+    (!validPaid && !validComp)
   )
     throw new Error("Invalid residential checkout money/version");
   const frozen = buildResidentialJobStaffing(
     input.terms,
     input.amountChargedCents,
-    0,
-    input.terms.amountCents - input.amountChargedCents,
+    promoDiscountCents,
+    compedCents,
   );
   readResidentialSnapshot(frozen.addonsSnapshot);
   if (frozen.addonsSnapshot.requiresManualStaffing)
@@ -95,14 +125,48 @@ export async function prepareResidentialCheckout(input: {
       // creates a new key while preserving the previous paid/refunded attempt.
       if (saved?.status !== "canceled") {
         if (
-          current.requestIdentity !== input.requestIdentity ||
-          current.amountChargedCents !== input.amountChargedCents
-        )
+          current.requestIdentity === input.requestIdentity &&
+          current.amountChargedCents === input.amountChargedCents
+        ) {
+          assertReceiptVersion(current.terms);
+          return current;
+        }
+        // Only the public interactive flow passes `stripe` to supersede an
+        // unpaid PaymentIntent when scope or promo changes before payment.
+        let canSupersede = false;
+        if (!saved && input.stripe && current.paymentIntentId) {
+          const options = { timeout: 10_000, maxNetworkRetries: 0 };
+          const existing = await input.stripe.paymentIntents.retrieve(
+            current.paymentIntentId,
+            options,
+          );
+          if (existing.status === "canceled") {
+            canSupersede = true;
+          } else if (
+            [
+              "requires_payment_method",
+              "requires_confirmation",
+              "requires_action",
+            ].includes(existing.status)
+          ) {
+            const canceled = await input.stripe.paymentIntents.cancel(
+              existing.id,
+              {},
+              options,
+            );
+            if (canceled.status !== "canceled") {
+              throw new ResidentialCheckoutReviewRequired(
+                "Previous checkout could not be canceled. Refresh or contact CleanNami before changing it.",
+              );
+            }
+            canSupersede = true;
+          }
+        }
+        if (!canSupersede) {
           throw new ResidentialCheckoutReviewRequired(
             "Payment has already started for a different scope. Review the existing booking or contact CleanNami before changing it.",
           );
-        assertReceiptVersion(current.terms);
-        return current;
+        }
       }
     }
     const pinnedTerms = { ...input.terms };
@@ -110,7 +174,13 @@ export async function prepareResidentialCheckout(input: {
     if (notificationWorkflowCutoff()) pinnedTerms.receiptFieldsVersion = 1;
     const [attempt] = await tx
       .insert(attempts)
-      .values({ ...input, terms: pinnedTerms, generation: (current?.generation ?? 0) + 1 })
+      .values({
+        slotKey: input.slotKey,
+        requestIdentity: input.requestIdentity,
+        terms: pinnedTerms,
+        amountChargedCents: input.amountChargedCents,
+        generation: (current?.generation ?? 0) + 1,
+      })
       .returning();
     if (!attempt) throw new Error("Checkout attempt was not saved");
     return attempt;
@@ -175,12 +245,15 @@ export async function verifyResidentialCheckoutAttempt(
   readConditionReview(attempt.terms);
   if (attempt.terms.ruleVersion !== "residential-v2")
     throw new Error("Corrupt checkout version");
+  const promoDiscountCents = checkoutPromoDiscountCents(attempt.terms);
+  const compedCents =
+    attempt.terms.amountCents - attempt.amountChargedCents - promoDiscountCents;
   readResidentialSnapshot(
     buildResidentialJobStaffing(
       attempt.terms,
       attempt.amountChargedCents,
-      0,
-      attempt.terms.amountCents - attempt.amountChargedCents,
+      promoDiscountCents,
+      compedCents,
     ).addonsSnapshot,
   );
   return attempt;

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { usePromoCodesEnabled } from "@/hooks/usePromoCodesEnabled";
 
 type CustomerJobPromoCodeFieldProps = {
   jobId: string;
@@ -21,6 +22,7 @@ export function CustomerJobPromoCodeField({
   appliedPromoCode,
 }: CustomerJobPromoCodeFieldProps) {
   const queryClient = useQueryClient();
+  const promoEnabled = usePromoCodesEnabled();
   const [editing, setEditing] = useState(false);
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
@@ -38,6 +40,7 @@ export function CustomerJobPromoCodeField({
     paymentStatus === null;
 
   if (!canShow) return null;
+  if (!appliedPromoCode && promoEnabled !== true) return null;
 
   async function refresh() {
     await queryClient.invalidateQueries({ queryKey: ["jobs"] });

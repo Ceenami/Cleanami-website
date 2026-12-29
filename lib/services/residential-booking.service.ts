@@ -456,15 +456,6 @@ export async function createResidentialPaymentIntent(input: {
   } | null = null;
 
   const submittedPromoCode = form.promoCode?.trim() ?? "";
-  if (
-    submittedPromoCode &&
-    quote.residentialTerms?.ruleVersion === "residential-v2"
-  )
-    return {
-      ok: false,
-      reason: "validation",
-      error: "Promotions are unavailable for this residential pricing version.",
-    };
   if (submittedPromoCode) {
     let resolved;
     try {
@@ -555,8 +546,11 @@ export async function createResidentialPaymentIntent(input: {
         ? await prepareResidentialCheckout({
             slotKey: residentialCheckoutSlot("public", [input.sessionToken]),
             requestIdentity,
-            terms: quote.residentialTerms,
+            terms: appliedPromo
+              ? { ...quote.residentialTerms, promo: appliedPromo }
+              : quote.residentialTerms,
             amountChargedCents: chargeAmountCents,
+            stripe,
           })
         : null;
     const create = (idempotencyKey: string) =>
@@ -880,6 +874,16 @@ export async function completeResidentialBooking(
       };
     }
 
+    if (
+      pinnedCheckout &&
+      ((pinnedCheckout.terms.promo?.promoCodeId ?? null) !== promoCodeId ||
+        (pinnedCheckout.terms.promo?.code ?? null) !== promoCode ||
+        (pinnedCheckout.terms.promo?.discountCents ?? 0) !==
+          metadataDiscountCents)
+    ) {
+      throw new Error("Pinned checkout promo terms differ from payment");
+    }
+
     const expectedChargeCents = amountCents - metadataDiscountCents;
     if (
       !isPaidLegacy &&
@@ -1079,7 +1083,7 @@ export async function completeResidentialBooking(
         type: "booking_alert",
         email: !!submittedReview,
         title: submittedReview ? "Residential booking needs condition review" : "New one-time residential booking",
-        message: `${form.name} booked a one-time clean at ${form.address} for ${form.cleanDate} (${quote.window.label}). Paid ${formatUsd(amountCents)}.${submittedReview ? " Unusual conditions reported; review the description in Job Oversight." : ""}`,
+        message: `${form.name} booked a one-time clean at ${form.address} for ${form.cleanDate} (${quote.window.label}). Paid ${formatUsd(expectedChargeCents)}${promoCode ? ` (${promoCode} applied)` : ""}.${submittedReview ? " Unusual conditions reported; review the description in Job Oversight." : ""}`,
         jobId: result.job.id,
         url: `/admin/job-oversight/${result.job.id}`,
       });

@@ -9,6 +9,7 @@ import {
   createPromoCodeAction,
   deletePromoCodeAction,
   setPromoCodeActiveAction,
+  setPromoCodesEnabledAction,
 } from "@/lib/actions/promo.actions";
 
 export type PromoCodeRow = {
@@ -51,11 +52,37 @@ function statusOf(row: PromoCodeRow): { label: string; className: string } {
   return { label: "live", className: "bg-green-100 text-green-800" };
 }
 
-export function PromoCodesClientPage({ codes }: { codes: PromoCodeRow[] }) {
+export function PromoCodesClientPage({
+  codes,
+  promoCodesEnabled,
+}: {
+  codes: PromoCodeRow[];
+  promoCodesEnabled: boolean;
+}) {
   const router = useRouter();
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [togglingGlobal, setTogglingGlobal] = useState(false);
+
+  const toggleGlobal = async () => {
+    setTogglingGlobal(true);
+    const next = !promoCodesEnabled;
+    const result = await setPromoCodesEnabledAction(next);
+    setTogglingGlobal(false);
+
+    if (!result.success) {
+      toast.error(result.error ?? "Could not update the global promo switch.");
+      return;
+    }
+
+    toast.success(
+      next
+        ? "Promo codes turned on globally."
+        : "Promo codes turned off globally."
+    );
+    router.refresh();
+  };
 
   const submit = async () => {
     setSaving(true);
@@ -109,6 +136,49 @@ export function PromoCodesClientPage({ codes }: { codes: PromoCodeRow[] }) {
 
   return (
     <div className="space-y-10">
+      <section>
+        <div className="bg-white shadow-md rounded-lg p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-lg font-semibold text-gray-900">
+                Global promo codes
+              </h2>
+              <span
+                className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold leading-5 ${
+                  promoCodesEnabled
+                    ? "bg-green-100 text-green-800"
+                    : "bg-gray-100 text-gray-700"
+                }`}
+              >
+                {promoCodesEnabled ? "ON" : "OFF"}
+              </span>
+            </div>
+            <p className="text-sm text-gray-600 max-w-2xl">
+              Controls promo code entry and redemption across all booking flows
+              — residential cleans, one-off cleans, vacation rental signups, and
+              upcoming cleans. Turning this off does not affect already-paid
+              bookings.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void toggleGlobal()}
+            disabled={togglingGlobal}
+            className={`shrink-0 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 ${
+              promoCodesEnabled
+                ? "bg-gray-800 hover:bg-gray-900"
+                : "bg-teal-600 hover:bg-teal-700"
+            }`}
+          >
+            {togglingGlobal
+              ? "Updating…"
+              : promoCodesEnabled
+                ? "Turn off promo codes"
+                : "Turn on promo codes"}
+          </button>
+        </div>
+      </section>
+
       <section>
         <h2 className="text-xl font-semibold text-gray-900 mb-4">
           Create a code

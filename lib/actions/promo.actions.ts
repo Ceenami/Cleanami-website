@@ -7,6 +7,7 @@ import {
   createPromoCode,
   deletePromoCode,
   setPromoCodeActive,
+  setPromoCodesEnabled,
 } from "@/lib/services/promo-code.service";
 
 type ActionResult = { success: boolean; error?: string };
@@ -79,6 +80,30 @@ export async function createPromoCodeAction(
 
   if (result.success) revalidatePath("/admin/promo-codes");
   return result;
+}
+
+export async function setPromoCodesEnabledAction(
+  enabled: boolean
+): Promise<ActionResult> {
+  const { isAdmin } = await getAdminAuth();
+  if (!isAdmin) return { success: false, error: "Unauthorized" };
+
+  if (!z.boolean().safeParse(enabled).success) {
+    return { success: false, error: "Invalid switch state." };
+  }
+
+  try {
+    await setPromoCodesEnabled(enabled);
+  } catch (err) {
+    console.error("[setPromoCodesEnabledAction]", err);
+    return {
+      success: false,
+      error: "Could not update the global promo switch. Please try again.",
+    };
+  }
+  revalidatePath("/admin/promo-codes");
+  revalidatePath("/customer/book");
+  return { success: true };
 }
 
 export async function setPromoCodeActiveAction(

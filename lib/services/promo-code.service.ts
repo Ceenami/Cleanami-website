@@ -1,7 +1,7 @@
 import "server-only";
 
 import { db } from "@/db";
-import { promoCodes, promoRedemptions } from "@/db/schemas";
+import { platformConfig, promoCodes, promoRedemptions } from "@/db/schemas";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { isUniqueViolation } from "@/lib/db/errors";
 import {
@@ -100,11 +100,49 @@ async function evaluateRow(
  * simply skipped in that case; the authoritative re-check before charging
  * always has an email by then.
  */
+const PROMO_CODES_ENABLED_KEY = "promo_codes_enabled";
+
+/**
+ * Global promo-codes switch stored in `platform_config`.
+ * Defaults to enabled when unset so existing flows remain intact until turned off.
+ */
+export async function isPromoCodesEnabled(): Promise<boolean> {
+  const row = await db.query.platformConfig.findFirst({
+    where: eq(platformConfig.key, PROMO_CODES_ENABLED_KEY),
+    columns: { intValue: true },
+  });
+  return (row?.intValue ?? 1) !== 0;
+}
+
+/** Persist the global promo-codes switch (1 = on, 0 = off). */
+export async function setPromoCodesEnabled(enabled: boolean): Promise<void> {
+  const intValue = enabled ? 1 : 0;
+  const updatedAt = new Date();
+  await db
+    .insert(platformConfig)
+    .values({ key: PROMO_CODES_ENABLED_KEY, intValue, updatedAt })
+    .onConflictDoUpdate({
+      target: platformConfig.key,
+      set: { intValue, updatedAt },
+    });
+}
+
 export async function resolvePromoCodeForAmount(
   rawCode: string,
   amountCents: number,
   customerEmail: string
 ): Promise<{ evaluation: PromoEvaluation; promoCodeId: string | null }> {
+  if (!(await isPromoCodesEnabled())) {
+    return {
+      evaluation: {
+        valid: false,
+        reason: "disabled",
+        message: REJECTION_MESSAGES.disabled,
+      },
+      promoCodeId: null,
+    };
+  }
+
   const code = normalizePromoCode(rawCode);
   if (!code) {
     return {

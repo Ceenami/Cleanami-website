@@ -3,6 +3,7 @@ import { calculateResidentialV2, residentialV2InputSchema } from "./model";
 import { V2_CONFIG_HASH, V2_CONFIG_REVISION, V2_RULES } from "./rules";
 import { Decimal } from "./decimal";
 import { V2_EXECUTION_POLICY, executionPayComponents } from "./execution-policy";
+import { MIN_CHARGE_CENTS } from "../promo-code";
 
 const cents = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const hours = z.number().finite().min(0).max(1000000);
@@ -198,7 +199,10 @@ export function readResidentialSnapshot(addons: unknown):
     plan.requiresSpaQualification !== (terms.input.hotTub !== "none") ||
     terms.amountChargedCents + terms.promoDiscountCents + terms.compedCents !==
       terms.quotedAmountCents ||
-    terms.promoDiscountCents !== 0 ||
+    (terms.promoDiscountCents > 0 &&
+      terms.promoDiscountCents > terms.quotedAmountCents - MIN_CHARGE_CENTS) ||
+    (terms.compedCents > 0 && terms.amountChargedCents > 0) ||
+    (terms.compedCents === 0 && terms.amountChargedCents < MIN_CHARGE_CENTS) ||
     terms.compedCents > 0 !== (terms.exception === "owner_comp") ||
     !terms.modeledRules ||
     typeof terms.modeledRules !== "object" ||

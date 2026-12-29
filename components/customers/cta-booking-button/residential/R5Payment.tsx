@@ -204,15 +204,13 @@ export const R5Payment = ({
       {/* Applying a code re-creates the PaymentIntent rather than adjusting a
           number on screen, so what is displayed below is always what Stripe
           will charge. The server re-resolves the code regardless. */}
-      {formData.pricingVersion !== "residential-v2" && (
-        <PromoCodeField
-          residentialFormData={formData}
-          onApply={(code) =>
-            setFormData((prev) => ({ ...prev, promoCode: code || undefined }))
-          }
-          disabled={isInitializing || paymentFinalizing}
-        />
-      )}
+      <PromoCodeField
+        residentialFormData={formData}
+        onApply={(code) =>
+          setFormData((prev) => ({ ...prev, promoCode: code || undefined }))
+        }
+        disabled={isInitializing || paymentFinalizing}
+      />
 
       {amountInCents !== null && !error && (
         <div className="space-y-1 rounded-lg bg-gray-50 border border-gray-200 px-4 py-3">

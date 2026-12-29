@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { Tag, Check, X } from "lucide-react";
+import { usePromoCodesEnabled } from "@/hooks/usePromoCodesEnabled";
 import { SignupFormData } from "@/lib/validations/bookng-modal";
 import { serializeSignupFormDataForServer } from "@/lib/validations/bookng-modal/serialize-signup-form";
 import type { ResidentialFormData } from "@/lib/validations/residential";
@@ -45,10 +46,20 @@ export const PromoCodeField = ({
   onApply,
   disabled,
 }: Props) => {
+  const promoEnabled = usePromoCodesEnabled();
   const [code, setCode] = useState("");
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [applied, setApplied] = useState<Applied | null>(null);
+
+  const persistedPromoCode = residentialFormData
+    ? residentialFormData.promoCode
+    : formData?.promoCode;
+
+  // Never auto-clear an already-applied code on a transient status error or
+  // mid-checkout toggle; silently wiping it would cancel the discounted PI and
+  // recreate a full-price PI. Only hide the empty input when promos are not ON.
+  if (promoEnabled !== true && !applied && !persistedPromoCode) return null;
 
   const check = async () => {
     const trimmed = code.trim();
@@ -125,11 +136,12 @@ export const PromoCodeField = ({
             <Check className="mt-0.5 h-5 w-5 flex-shrink-0 text-teal-600" />
             <div>
               <p className="text-sm font-medium text-teal-900">
-                {applied.code} applied — {money(applied.discountCents)} off your
-                first clean
+                {applied.code} applied — {money(applied.discountCents)} off your{" "}
+                {residentialFormData ? "clean" : "first clean"}
               </p>
               <p className="mt-0.5 text-sm text-teal-800">
-                First clean today: {money(applied.finalAmountCents)}
+                {residentialFormData ? "Total today:" : "First clean today:"}{" "}
+                {money(applied.finalAmountCents)}
               </p>
               {applied.capped && (
                 <p className="mt-1 text-xs text-teal-700">
@@ -144,6 +156,32 @@ export const PromoCodeField = ({
             onClick={remove}
             disabled={disabled}
             className="flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-900 disabled:opacity-50"
+          >
+            <X className="h-3.5 w-3.5" />
+            Remove
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!applied && persistedPromoCode && promoEnabled === false) {
+    return (
+      <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-0.5">
+            <p className="text-sm font-medium text-amber-900">
+              Promo codes are currently unavailable
+            </p>
+            <p className="text-xs text-amber-800">
+              Remove {persistedPromoCode} to continue at the regular price.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={remove}
+            disabled={disabled}
+            className="flex shrink-0 items-center gap-1 text-xs font-medium text-amber-800 hover:text-amber-950 disabled:opacity-50"
           >
             <X className="h-3.5 w-3.5" />
             Remove
